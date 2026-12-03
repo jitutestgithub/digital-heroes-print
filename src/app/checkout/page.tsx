@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient, getUser } from "@/lib/supabase/server";
 import { formatMoney, quote, PricingError, type ProductConfig } from "@/lib/pricing";
 import type { DesignConfig } from "@/lib/orders";
 import PayButton from "./PayButton";
@@ -19,7 +19,7 @@ export default async function CheckoutPage(props: PageProps<"/checkout">) {
   const reorderOf = reorderRaw && /^[0-9a-f-]{36}$/i.test(reorderRaw) ? reorderRaw : undefined;
 
   const sb = await createClient();
-  const { data: { user } } = await sb.auth.getUser();
+  const user = await getUser();
   if (!user) redirect(`/login?next=${encodeURIComponent(`/checkout?design=${designId}`)}`);
 
   // RLS guarantees this only returns the signed-in customer's own design

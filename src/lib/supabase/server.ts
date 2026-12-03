@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 /** Per-request client acting AS the signed-in user (RLS applies). */
 export async function createClient() {
@@ -22,6 +23,17 @@ export async function createClient() {
     },
   );
 }
+
+/**
+ * The verified signed-in user, looked up ONCE per request (React cache). The header, the page and
+ * guards all call this, so a page costs one Supabase auth round trip instead of three.
+ * getUser() (not getSession) so the JWT is verified by the auth server.
+ */
+export const getUser = cache(async () => {
+  const sb = await createClient();
+  const { data: { user } } = await sb.auth.getUser();
+  return user;
+});
 
 /**
  * Service-role client — BYPASSES RLS. Server-only: payment webhook,

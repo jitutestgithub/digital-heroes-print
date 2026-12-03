@@ -46,10 +46,10 @@ Never commit `.env.local`. Set the same values in Vercel → Project → Setting
 | `NEXT_PUBLIC_SUPABASE_URL` | browser + server | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | browser + server | Public key, RLS applies |
 | `SUPABASE_SERVICE_ROLE_KEY` | **server only** | Bypasses RLS: webhook, print files, admin APIs |
-| `STRIPE_SECRET_KEY` | server only | Stripe test key |
-| `STRIPE_WEBHOOK_SECRET` | server only | Verifies Stripe webhooks |
-| `NEXT_PUBLIC_SITE_URL` | both | Public URL (Stripe redirects, email links) |
-| `RESEND_API_KEY`, `EMAIL_FROM` | server only | Optional. Without them emails queue in `notifications` unsent |
+| `STRIPE_SECRET_KEY` | server only | Stripe **secret** API key (`sk_test_…`), not the webhook secret |
+| `STRIPE_WEBHOOK_SECRET` | server only | Webhook signing secret (`whsec_…`); verifies Stripe webhooks |
+| `NEXT_PUBLIC_SITE_URL` | both | Public URL incl. `https://`, no trailing slash (Stripe return URLs, email links). Public by design, so on Vercel use type Config |
+| `RESEND_API_KEY`, `EMAIL_FROM` | server only | Email delivery. Without them emails queue in `notifications` unsent. With Resend's shared `onboarding@resend.dev` sender, mail only reaches the Resend account owner's address; verify a domain to email anyone |
 
 Stripe webhook: point it at `https://<your-domain>/api/stripe/webhook` with the `checkout.session.completed` event.
 Locally: `stripe listen --forward-to localhost:3000/api/stripe/webhook`.

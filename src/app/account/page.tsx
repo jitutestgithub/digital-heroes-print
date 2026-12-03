@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient, getUser } from "@/lib/supabase/server";
 import { getProducts, hasSupabase } from "@/lib/catalog";
 import Reveal from "@/components/Reveal";
 import WorkArt from "@/components/WorkArt";
@@ -27,7 +27,7 @@ async function updateProfile(formData: FormData) {
   "use server";
   const name = String(formData.get("full_name") ?? "").trim().slice(0, 80);
   const sb = await createClient();
-  const { data: { user } } = await sb.auth.getUser();
+  const user = await getUser();
   if (!user) return;
   // RLS: a user can only update their own row, and cannot change `role`
   await sb.from("profiles").update({ full_name: name || null }).eq("id", user.id);
@@ -37,7 +37,7 @@ async function updateProfile(formData: FormData) {
 export default async function AccountPage() {
   if (!hasSupabase()) redirect("/login");
   const sb = await createClient();
-  const { data: { user } } = await sb.auth.getUser(); // getUser() verifies the JWT with Supabase
+  const user = await getUser();
   if (!user) redirect("/login?next=/account");
 
   const [products, { data: profile }, { data: orders }, { data: designs }] = await Promise.all([

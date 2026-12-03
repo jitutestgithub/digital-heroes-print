@@ -28,7 +28,10 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  const { data: { user } } = await supabase.auth.getUser();
+  // getClaims() verifies the JWT locally (and refreshes an expired session) instead of a network call per request.
+  // This is only the optimistic guard; pages/APIs still verify with getUser() and RLS.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
   const path = request.nextUrl.pathname;
   const needsAuth = path.startsWith("/account") || path.startsWith("/admin") || path.startsWith("/checkout");
 

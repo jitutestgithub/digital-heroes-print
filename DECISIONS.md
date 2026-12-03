@@ -63,10 +63,13 @@ The PRD says: where it is silent, decide, document, defend. This is that log.
 23. **Admin template editor.** Products page edits pricing AND each product's template (bleed, DPI, placeholder boxes and fitting rules: shrink-to-fit, tracking, min/max font). Validated server-side (`validateTemplate`, unit-tested): keys are lowercase because they are matched to CSV headers, boxes must sit inside the print area, max font ≥ min font. Edits apply to new orders only; existing proofs and print files are never rewritten.
 24. **Gallery images are engine-rendered samples**, not photos of customer jobs (I have none). `scripts/make-gallery.ts` renders them with the same print engine that makes production files, so they are honest examples of its output. Swap in real photos by editing `gallery_items`.
 25. **Edge cases.** Custom 404, route error boundary (with retry) and a loading skeleton, so a failure never shows a blank page. Baseline security headers (HSTS, nosniff, frame-deny, referrer, permissions policy) on every response.
+26. **Email delivery rules.** The outbox only retries events from the last 24 hours and never attempts reserved domains (`example.com/.org/.net`), because providers reject them (HTTP 422). This stops old demo rows being re-sent and rate-limited on every new event. Provider rejections are logged with status and reason.
+27. **Payment confirmation has two paths.** Fulfilment runs from both the Stripe webhook and the success page, using the same idempotent `fulfillOrder` (UNIQUE `stripe_session_id`), so a late webhook, or a customer who closes the tab after paying, still ends with exactly one order.
 
 ## Known limitations (honest list)
 
 - Designer is a focused editor, not a full Canva-class tool.
 - Only one template per product in the seed.
-- Email is best-effort: it needs a Resend key, and a verified sender domain to reach arbitrary recipients.
-- Verified end-to-end against a live Supabase project in dev (signup/login, design, checkout with the dev fake-payment path, proof change request and v2, CSV merge, approval, print files, admin pipeline, role isolation). Stripe's hosted checkout and webhook have not been exercised yet.
+- Email is best-effort and wired to Resend. With the shared test sender (`onboarding@resend.dev`) it only reaches the Resend account owner's address, and the demo accounts (`@example.com`) are skipped on purpose. Verifying a sending domain removes this limit.
+- Verified end-to-end against a live Supabase project and the live Vercel deployment: signup/login, design, Stripe hosted checkout (test mode) with the webhook creating the order and proof v1, proof change request and v2, CSV merge, approval, print files, admin pipeline, role isolation, security headers.
+- Stripe runs in test mode (card 4242 4242 4242 4242); no real money moves.

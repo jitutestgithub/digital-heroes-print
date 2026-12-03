@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { hasSupabase } from "@/lib/catalog";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getUser } from "@/lib/supabase/server";
 
 /** Server component: the right-hand button reflects the session (Sign in / Dashboard / Account). */
 export default async function SiteHeader() {
@@ -8,7 +8,7 @@ export default async function SiteHeader() {
   if (hasSupabase()) {
     try {
       const sb = await createClient();
-      const { data: { user } } = await sb.auth.getUser();
+      const user = await getUser();
       if (user) {
         signedIn = true;
         const { data } = await sb.from("profiles").select("role").eq("id", user.id).maybeSingle();

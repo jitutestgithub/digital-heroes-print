@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient, getUser } from "@/lib/supabase/server";
 import { fulfillOrder, type DesignConfig } from "@/lib/orders";
 import { fakePaymentsAllowed, getStripe } from "@/lib/stripe";
 import { quote, type ProductConfig } from "@/lib/pricing";
@@ -14,7 +14,7 @@ export default async function SuccessPage(props: PageProps<"/checkout/success">)
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : sp[k]) ?? "";
 
   const sb = await createClient();
-  const { data: { user } } = await sb.auth.getUser();
+  const user = await getUser();
   if (!user) redirect("/login?next=/account");
 
   let result: { id: string; order_number: number } | null = null;

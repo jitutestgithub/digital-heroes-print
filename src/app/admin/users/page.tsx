@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getUser } from "@/lib/supabase/server";
 import RoleSelect from "./RoleSelect";
 
 const str = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
@@ -6,7 +6,7 @@ const str = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 export default async function UsersPage(props: PageProps<"/admin/users">) {
   const q = str((await props.searchParams).q).trim().replace(/[%,()]/g, " ");
   const sb = await createClient(); // RLS: admins may read every profile
-  const { data: { user: me } } = await sb.auth.getUser();
+  const me = await getUser();
 
   let query = sb.from("profiles").select("id,email,full_name,role,created_at").order("created_at", { ascending: false }).limit(200);
   if (q) query = query.or(`email.ilike.%${q}%,full_name.ilike.%${q}%`);

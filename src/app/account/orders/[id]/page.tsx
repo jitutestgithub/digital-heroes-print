@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient, getUser } from "@/lib/supabase/server";
 import { formatMoney, type ProductConfig } from "@/lib/pricing";
 import { PIPELINE, PROOF_LABEL, STATUS_HINT, STATUS_LABEL, STATUS_STYLE, type OrderStatus } from "@/lib/status";
 import ProofActions from "./ProofActions";
@@ -26,7 +26,7 @@ export default async function OrderPage(props: PageProps<"/account/orders/[id]">
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
 
   const sb = await createClient();
-  const { data: { user } } = await sb.auth.getUser();
+  const user = await getUser();
   if (!user) redirect(`/login?next=/account/orders/${id}`);
 
   // RLS scopes every query below to the signed-in customer's own data

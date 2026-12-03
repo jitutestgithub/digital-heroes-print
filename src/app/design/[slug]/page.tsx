@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { getProduct, getTemplate, hasSupabase } from "@/lib/catalog";
 import { PricingError, validateSelection } from "@/lib/pricing";
-import { createClient } from "@/lib/supabase/server";
+import { getUser } from "@/lib/supabase/server";
 import Designer from "./Designer";
 
 export default async function DesignPage(props: PageProps<"/design/[slug]">) {
@@ -30,8 +30,7 @@ export default async function DesignPage(props: PageProps<"/design/[slug]">) {
   const template = await getTemplate(product);
   let loggedIn = false;
   if (hasSupabase()) {
-    const sb = await createClient();
-    loggedIn = Boolean((await sb.auth.getUser()).data.user);
+    loggedIn = Boolean(await getUser());
   }
 
   return (
