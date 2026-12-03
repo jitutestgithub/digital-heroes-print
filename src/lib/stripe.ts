@@ -2,7 +2,7 @@ import Stripe from "stripe";
 
 /** Returns null when Stripe isn't configured (dev fake-payment mode, never in production). */
 export function getStripe(): Stripe | null {
-  const key = process.env.STRIPE_SECRET_KEY;
+  const key = process.env.STRIPE_SECRET_KEY?.trim();
   return key ? new Stripe(key) : null;
 }
 

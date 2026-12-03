@@ -57,7 +57,9 @@ export async function POST(request: Request) {
     });
   }
 
-  const session = await stripe.checkout.sessions.create({
+  let session;
+  try {
+  session = await stripe.checkout.sessions.create({
     mode: "payment", // one-off payment — no subscriptions (PRD §5)
     customer_email: user.email ?? undefined,
     client_reference_id: user.id,
@@ -76,6 +78,13 @@ export async function POST(request: Request) {
     success_url: `${base}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}/checkout?design=${design.id}`,
   });
+
+  } catch (e) {
+    // Stripe errors carry a masked, safe message (e.g. "Invalid API Key provided: sk_test_***abc")
+    console.error("stripe checkout failed", e);
+    const msg = e instanceof Error ? e.message : "unknown";
+    return NextResponse.json({ error: `Payment provider error: ${msg}` }, { status: 502 });
+  }
 
   return NextResponse.json({ url: session.url });
 }
