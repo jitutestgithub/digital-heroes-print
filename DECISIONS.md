@@ -65,6 +65,7 @@ The PRD says: where it is silent, decide, document, defend. This is that log.
 25. **Edge cases.** Custom 404, route error boundary (with retry) and a loading skeleton, so a failure never shows a blank page. Baseline security headers (HSTS, nosniff, frame-deny, referrer, permissions policy) on every response.
 26. **Email delivery rules.** The outbox only retries events from the last 24 hours and never attempts reserved domains (`example.com/.org/.net`), because providers reject them (HTTP 422). This stops old demo rows being re-sent and rate-limited on every new event. Provider rejections are logged with status and reason.
 27. **Payment confirmation has two paths.** Fulfilment runs from both the Stripe webhook and the success page, using the same idempotent `fulfillOrder` (UNIQUE `stripe_session_id`), so a late webhook, or a customer who closes the tab after paying, still ends with exactly one order.
+28. **Performance and region.** Public catalogue pages are prerendered (ISR, 60 s) and served from the CDN; the header resolves auth in the browser so those pages stay static. Pages that need the user (account, checkout, admin) run as server functions pinned to `syd1` in `vercel.json`, the same region as the Supabase project (ap-southeast-2), so the several queries each page makes stay on a local network instead of crossing oceans.
 
 ## Known limitations (honest list)
 
