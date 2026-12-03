@@ -1,36 +1,98 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Digital Heroes Print
 
-## Getting Started
+A subscription-free web-to-print platform for six print divisions: Labels & Stickers, Race & Event Numbers,
+MTB Boards, Stamps, Trophies and Laser-cut work. Customers configure a product, see the price live, design inside the
+print area, approve a versioned proof and pay per order. Staff run every job through an admin pipeline.
 
-First, run the development server:
+Built for the Digital Heroes PRD (Level 2). Judgement calls are in [DECISIONS.md](DECISIONS.md).
+
+## Stack
+
+Next.js 16 (App Router) · React · Tailwind · Supabase (Postgres, Auth, Storage, RLS) · Stripe Checkout (one-off payments)
+· Konva (editor) · pdf-lib + @napi-rs/canvas (print files) · Resend (email, optional).
+
+## Run locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local     # then fill it in (see below)
+npm run dev                    # http://localhost:3000
+npm test                       # pricing, designer, print engine, admin, reports, email logic
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+With no Supabase env the storefront still renders from a built-in catalogue (browse, configure, price, design).
+Login, checkout, proofs and the dashboards need Supabase.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Set up the backend (new Supabase project)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Create a **new** Supabase project (not a personal or existing one).
+2. SQL Editor: run [`supabase/schema.sql`](supabase/schema.sql), then [`supabase/seed.sql`](supabase/seed.sql).
+   (`schema.sql` ends with table GRANTs, which new Supabase projects need before any API call works; the same block is in [`supabase/grants.sql`](supabase/grants.sql) if you ever need to re-run it alone. RLS still limits every row.)
+   The seed creates the six divisions, one product per division with templates, and the three private storage buckets
+   (`uploads`, `proofs`, `print`).
+3. Settings → API: copy the project URL, anon key and service-role key into `.env.local`.
+4. Sign up once in the app, then promote yourself to admin (signup can only ever create customers, by design):
 
-## Learn More
+   ```sql
+   update profiles set role = 'admin' where email = 'you@example.com';
+   ```
 
-To learn more about Next.js, take a look at the following resources:
+## Environment variables
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Never commit `.env.local`. Set the same values in Vercel → Project → Settings → Environment Variables.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Variable | Where | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | browser + server | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | browser + server | Public key, RLS applies |
+| `SUPABASE_SERVICE_ROLE_KEY` | **server only** | Bypasses RLS: webhook, print files, admin APIs |
+| `STRIPE_SECRET_KEY` | server only | Stripe test key |
+| `STRIPE_WEBHOOK_SECRET` | server only | Verifies Stripe webhooks |
+| `NEXT_PUBLIC_SITE_URL` | both | Public URL (Stripe redirects, email links) |
+| `RESEND_API_KEY`, `EMAIL_FROM` | server only | Optional. Without them emails queue in `notifications` unsent |
 
-## Deploy on Vercel
+Stripe webhook: point it at `https://<your-domain>/api/stripe/webhook` with the `checkout.session.completed` event.
+Locally: `stripe listen --forward-to localhost:3000/api/stripe/webhook`.
+With no Stripe key in development, checkout uses a clearly-marked fake payment so the flow can be demoed; in production
+it returns 503 instead (DECISIONS 7j).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Deploy (new Vercel account)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Push this repo to GitHub, then in a **new** Vercel account: Add New → Project → import it.
+2. Add the environment variables above, set `NEXT_PUBLIC_SITE_URL` to the Vercel URL, and deploy.
+3. Add the Stripe webhook for the deployed URL and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+4. Create two demo accounts by signing up (a customer and an admin) and promote the admin with the SQL above.
+
+## Project layout
+
+```
+supabase/schema.sql      12 tables, enums, RLS policies, triggers (approval gate, role-safe signup)
+supabase/seed.sql        divisions, products, templates, storage buckets
+src/lib/                 pricing, designer geometry, print engine, CSV merge, invoice, status rules, email
+                         (pure functions are shared by browser and server)
+src/app/                 storefront, designer, checkout, /account (customer), /admin (staff)
+src/app/api/             checkout, Stripe webhook, designs, proof decisions, admin actions, exports
+scripts/*.test.ts        unit tests (run with `npm test`)
+```
+
+## Data model (summary)
+
+`divisions` → `products` (parameter-driven `config` JSON: sizing, materials, tiers, VAT) → `templates` (bleed, DPI,
+placeholder fitting rules). `designs` → `orders` (money in integer pence, VAT-inclusive) → `proofs` (v1, v2…) with
+`proof_events` (who approved which version and when) → `order_files` (proof previews, uploads, print PDFs/PNGs, CSV
+rows) · `order_status_history` · `notifications` (email outbox) · `profiles` (role). Full definitions and comments are in
+`supabase/schema.sql`.
+
+## Security model
+
+- Row Level Security is the boundary: customers only read their own rows and never see production (`print`) files.
+- A database trigger enforces the approval gate: print files cannot be inserted without an approved proof.
+- Server routes re-validate everything: price is recomputed from the saved design, text is re-measured, objects are
+  re-checked against the print area, uploads are content-sniffed, and admin routes re-check the role.
+- Files live in private buckets and are served through short-lived signed URLs.
+
+## Verification checklist (after connecting Supabase and Stripe)
+
+Signup/login · configure and live price · volume discount · designer stays inside print area · pay (Stripe test card
+`4242 4242 4242 4242`) · proof v1 appears · request changes → admin uploads v2 · approve → print files appear for admin
+only · CSV merge on race numbers/MTB boards · reorder · admin pipeline, search, export, archive · mobile layout.

@@ -1,0 +1,563 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import type Konva from "konva";
+import { formatMoney, quote, type ProductConfig } from "@/lib/pricing";
+import {
+  FONTS, PT_TO_MM, clampShift, fitFontSize, insideArea, objectBounds, placeholderBox, printArea,
+  type DesignObject, type FontKey, type ImageObj, type TextObj,
+} from "@/lib/designer";
+import type { Template } from "@/lib/catalog";
+
+type KonvaT = typeof Konva;
+type Sel = { w: number; h: number; m: string; q: number; o: string };
+type Props = {
+  product: { slug: string; name: string; config: ProductConfig };
+  sel: Sel;
+  template: Template;
+  loggedIn: boolean;
+};
+
+const ARTWORK_EXT = ["pdf", "svg", "ai", "png"];
+const MAX_FILE = 10 * 1024 * 1024;
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// ---------------------------------------------------------------- text helpers
+/** Measure with Konva itself so layout in the editor matches what is rendered. */
+function measure(K: KonvaT, o: Pick<TextObj, "text" | "font" | "bold" | "tracking_mm">, sizeMm: number) {
+  const t = new K.Text({
+    text: o.text || " ", fontSize: sizeMm, fontFamily: FONTS[o.font].css,
+    fontStyle: o.bold ? "bold" : "normal", letterSpacing: o.tracking_mm, wrap: "none",
+  });
+  return t.width();
+}
+
+/** Recompute derived geometry (size/width/height) after any text change. */
+function relayout(K: KonvaT, o: TextObj): TextObj {
+  if (o.placeholder && o.box_w != null && o.box_h != null) {
+    const cy = o.y + o.h / 2;
+    const { size_mm } = fitFontSize({
+      widthAt: (s) => measure(K, o, s), boxW: o.box_w, boxH: o.box_h,
+      minPt: o.min_pt ?? 6, maxPt: o.max_pt ?? 200,
+    });
+    return { ...o, size_mm, h: size_mm, y: cy - size_mm / 2, w: o.box_w };
+  }
+  return { ...o, w: measure(K, o, o.size_mm), h: o.size_mm };
+}
+
+type Nodes = { nodes: Map<string, Konva.Shape>; bg: Konva.Rect };
+
+/** Draws background + objects. Used by the live editor AND the PNG export so they are identical. */
+function drawScene(
+  K: KonvaT, layer: Konva.Layer,
+  o: { objects: DesignObject[]; bg: string; W: number; H: number; bleed: number; imgs: Map<string, HTMLImageElement> },
+): Nodes {
+  const bg = new K.Rect({
+    x: -o.bleed, y: -o.bleed, width: o.W + 2 * o.bleed, height: o.H + 2 * o.bleed, fill: o.bg, name: "bg",
+  });
+  layer.add(bg);
+  const nodes = new Map<string, Konva.Shape>();
+  for (const ob of o.objects) {
+    let n: Konva.Shape | null = null;
+    if (ob.type === "text") {
+      n = new K.Text({
+        x: ob.x, y: ob.y, rotation: ob.rotation, text: ob.text, fontSize: ob.size_mm,
+        fontFamily: FONTS[ob.font].css, fontStyle: ob.bold ? "bold" : "normal", fill: ob.color,
+        letterSpacing: ob.tracking_mm, align: ob.align, wrap: "none",
+        width: ob.placeholder ? ob.box_w : undefined,
+      });
+    } else {
+      const img = o.imgs.get(ob.id);
+      if (img) n = new K.Image({ image: img, x: ob.x, y: ob.y, width: ob.w, height: ob.h, rotation: ob.rotation });
+    }
+    if (n) { layer.add(n); nodes.set(ob.id, n); }
+  }
+  return { nodes, bg };
+}
+
+const boxOf = (n: Konva.Node) => ({
+  x: n.x(), y: n.y(), w: n.width() * n.scaleX(), h: n.height() * n.scaleY(), rotation: n.rotation(),
+});
+
+// ---------------------------------------------------------------- component
+export default function Designer({ product, sel, template, loggedIn }: Props) {
+  const router = useRouter();
+  const { w: W, h: H } = sel;
+  const bleed = template.bleed_mm;
+  const area = useMemo(() => printArea(W, H), [W, H]);
+  const draftKey = `dh-draft:${product.slug}:${W}x${H}:${sel.o}`;
+
+  const [K, setK] = useState<KonvaT | null>(null);
+  const [objects, setObjects] = useState<DesignObject[]>([]);
+  const [bg, setBg] = useState("#ffffff");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [tab, setTab] = useState<"designer" | "upload">("designer");
+  const [artwork, setArtwork] = useState<File | null>(null);
+  const [scale, setScale] = useState(4);
+  const [ready, setReady] = useState(false);
+  const [imgTick, setImgTick] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<Konva.Stage | null>(null);
+  const layerRef = useRef<Konva.Layer | null>(null);
+  const imgs = useRef(new Map<string, HTMLImageElement>());
+
+  const price = useMemo(() => {
+    try {
+      return quote(product.config, { width_mm: W, height_mm: H, material: sel.m, quantity: sel.q });
+    } catch { return null; }
+  }, [product.config, W, H, sel.m, sel.q]);
+
+  // Konva touches `window`, so load it only in the browser.
+  useEffect(() => {
+    let alive = true;
+    import("konva").then((m) => alive && setK(() => m.default));
+    return () => { alive = false; };
+  }, []);
+
+  // -------- initial content: saved draft (survives login redirect) or template placeholders
+  useEffect(() => {
+    if (!K || ready) return;
+    let init: DesignObject[] | null = null;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (Array.isArray(d.objects)) {
+          init = d.objects;
+          // localStorage is browser-only, so restoring a draft must happen after mount
+          // eslint-disable-next-line react-hooks/set-state-in-effect
+          if (typeof d.bg === "string") setBg(d.bg);
+        }
+      }
+    } catch { /* storage unavailable — start fresh */ }
+    if (!init) {
+      init = template.placeholders.map((ph): TextObj => {
+        const box = placeholderBox(ph, product.config.sizing, sel.o, W, H);
+        const base: TextObj = {
+          id: uid(), type: "text", text: ph.default_text, font: "sans", bold: true, color: "#000000",
+          size_mm: 5, tracking_mm: ph.fit.tracking * PT_TO_MM, align: "center", rotation: 0,
+          x: box.x, y: box.y + box.h / 2, w: box.w, h: 5,
+          placeholder: ph.key, box_w: box.w, box_h: box.h, min_pt: ph.fit.min_font, max_pt: ph.fit.max_font,
+        };
+        return relayout(K, base);
+      });
+    }
+    setObjects(init);
+    setReady(true);
+  }, [K, ready, draftKey, template, product.config.sizing, sel.o, W, H]);
+
+  // -------- persist draft
+  useEffect(() => {
+    if (!ready) return;
+    try { localStorage.setItem(draftKey, JSON.stringify({ objects, bg })); } catch { /* quota */ }
+  }, [objects, bg, ready, draftKey]);
+
+  // -------- (re)load images that came from a draft
+  useEffect(() => {
+    for (const o of objects) {
+      if (o.type === "image" && o.src && !imgs.current.has(o.id)) {
+        const im = new Image();
+        im.onload = () => { imgs.current.set(o.id, im); setImgTick((t) => t + 1); };
+        im.src = o.src;
+      }
+    }
+  }, [objects]);
+
+  // -------- stage lifecycle + responsive scale
+  useEffect(() => {
+    if (!K || !hostRef.current || !wrapRef.current) return;
+    const stage = new K.Stage({ container: hostRef.current, width: 10, height: 10 });
+    const layer = new K.Layer();
+    stage.add(layer);
+    stageRef.current = stage; layerRef.current = layer;
+
+    const fit = () => {
+      if (!wrapRef.current) return; // observer can fire after unmount
+      const cw = wrapRef.current.clientWidth - 24;
+      const totalW = W + 2 * bleed, totalH = H + 2 * bleed;
+      setScale(Math.max(0.5, Math.min(cw / totalW, 520 / totalH)));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrapRef.current);
+    return () => { ro.disconnect(); stage.destroy(); stageRef.current = null; layerRef.current = null; };
+  }, [K, W, H, bleed]);
+
+  // -------- render
+  const patch = useCallback((id: string, fn: (o: DesignObject) => DesignObject) => {
+    setObjects((prev) => prev.map((o) => (o.id === id ? fn(o) : o)));
+  }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current, layer = layerRef.current;
+    if (!K || !stage || !layer) return;
+    stage.size({ width: (W + 2 * bleed) * scale, height: (H + 2 * bleed) * scale });
+    stage.scale({ x: scale, y: scale });
+    layer.destroyChildren();
+    layer.position({ x: bleed, y: bleed }); // objects live in trim coordinates
+
+    const { nodes, bg: bgRect } = drawScene(K, layer, { objects, bg, W, H, bleed, imgs: imgs.current });
+
+    if (previewMode) {
+      // trimmed view: mask the bleed so the customer sees the finished piece
+      const paper = "#e9e3d6";
+      const m = (x: number, y: number, w: number, h: number) =>
+        layer.add(new K.Rect({ x, y, width: w, height: h, fill: paper, listening: false }));
+      m(-bleed, -bleed, W + 2 * bleed, bleed); m(-bleed, H, W + 2 * bleed, bleed);
+      m(-bleed, 0, bleed, H); m(W, 0, bleed, H);
+    } else {
+      const line = (r: { x: number; y: number; w: number; h: number }, stroke: string, dash?: number[]) =>
+        layer.add(new K.Rect({
+          x: r.x, y: r.y, width: r.w, height: r.h, stroke, strokeWidth: 1, strokeScaleEnabled: false,
+          dash, listening: false,
+        }));
+      line({ x: -bleed, y: -bleed, w: W + 2 * bleed, h: H + 2 * bleed }, "#d04a3a", [4, 3]); // bleed
+      line({ x: 0, y: 0, w: W, h: H }, "#12170f");                                            // trim
+      line(area, "#2f7d4f", [3, 3]);                                                          // printable area
+
+      nodes.forEach((node, id) => {
+        node.draggable(true);
+        node.on("click tap", () => setSelectedId(id));
+        node.on("dragmove", () => {
+          const sh = clampShift(objectBounds(boxOf(node)), area);
+          if (sh.dx || sh.dy) node.position({ x: node.x() + sh.dx, y: node.y() + sh.dy });
+        });
+        node.on("dragend", () =>
+          patch(id, (o) => ({ ...o, x: node.x(), y: node.y() })));
+        node.on("transformend", () => {
+          const sx = node.scaleX(), sy = node.scaleY();
+          const x = node.x(), y = node.y(), rotation = node.rotation();
+          node.scale({ x: 1, y: 1 });
+          patch(id, (o) => {
+            if (o.type === "image") return { ...o, x, y, rotation, w: o.w * sx, h: o.h * sy };
+            if (o.placeholder) return { ...o, x, y, rotation };
+            const size = Math.min(300 * PT_TO_MM, Math.max(1.5 * PT_TO_MM, o.size_mm * sx));
+            return relayout(K, { ...o, x, y, rotation, size_mm: size, tracking_mm: o.tracking_mm * sx });
+          });
+        });
+      });
+
+      const current = selectedId ? nodes.get(selectedId) : null;
+      const obj = objects.find((o) => o.id === selectedId);
+      if (current && obj) {
+        const tr = new K.Transformer({
+          nodes: [current], keepRatio: true, flipEnabled: false,
+          rotationSnaps: [0, 45, 90, 135, 180, 225, 270, 315],
+          enabledAnchors: obj.type === "text" && obj.placeholder
+            ? [] : ["top-left", "top-right", "bottom-left", "bottom-right"],
+          borderStroke: "#2f7d4f", anchorStroke: "#2f7d4f", anchorSize: 9,
+          // The print-area lock: refuse any resize/rotate that would leave the printable area.
+          boundBoxFunc: (oldBox, newBox) => {
+            if (Math.abs(newBox.width) < 8 || Math.abs(newBox.height) < 8) return oldBox;
+            const r = objectBounds({
+              x: newBox.x / scale - bleed, y: newBox.y / scale - bleed,
+              w: newBox.width / scale, h: newBox.height / scale,
+              rotation: (newBox.rotation * 180) / Math.PI, // Konva boxes use radians
+            });
+            return insideArea(r, area) ? newBox : oldBox;
+          },
+        });
+        layer.add(tr);
+      }
+      bgRect.on("click tap", () => setSelectedId(null));
+    }
+    layer.batchDraw();
+  }, [K, objects, bg, selectedId, previewMode, scale, imgTick, W, H, bleed, area, patch]);
+
+  // -------- actions
+  const selected = objects.find((o) => o.id === selectedId) ?? null;
+
+  function addText() {
+    if (!K) return;
+    const base: TextObj = {
+      id: uid(), type: "text", text: "Your text", font: "sans", bold: false, color: "#000000",
+      size_mm: 5, tracking_mm: 0, align: "left", rotation: 0, x: area.x, y: area.y, w: 10, h: 5,
+    };
+    // pick a size that fits the printable area, then centre it
+    const { size_mm } = fitFontSize({
+      widthAt: (s) => measure(K, base, s), boxW: area.w * 0.8, boxH: area.h, minPt: 4, maxPt: 24,
+    });
+    const o = relayout(K, { ...base, size_mm });
+    o.x = area.x + (area.w - o.w) / 2; o.y = area.y + (area.h - o.h) / 2;
+    setObjects((p) => [...p, o]); setSelectedId(o.id);
+  }
+
+  function updateText(id: string, change: Partial<TextObj>) {
+    if (!K) return;
+    patch(id, (o) => {
+      if (o.type !== "text") return o;
+      const next = relayout(K, { ...o, ...change });
+      // keep free text inside the printable area after size/font changes
+      const sh = clampShift(objectBounds(next), area);
+      return { ...next, x: next.x + sh.dx, y: next.y + sh.dy };
+    });
+  }
+
+  function addImage(file: File) {
+    setError(null);
+    const e = file.name.split(".").pop()?.toLowerCase();
+    if (!["png", "jpg", "jpeg"].includes(e ?? "")) return setError("Images in the designer must be PNG or JPG. Use “Upload artwork” for PDF/SVG/AI.");
+    if (file.size > 5 * 1024 * 1024) return setError("Image is larger than 5 MB");
+    const fr = new FileReader();
+    fr.onload = () => {
+      const src = String(fr.result);
+      const im = new Image();
+      im.onload = () => {
+        const id = uid();
+        const ratio = im.naturalWidth / im.naturalHeight || 1;
+        let w = area.w * 0.6, h = w / ratio;
+        if (h > area.h * 0.8) { h = area.h * 0.8; w = h * ratio; }
+        imgs.current.set(id, im);
+        const o: ImageObj = {
+          id, type: "image", name: file.name, src, rotation: 0, w, h,
+          x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2,
+        };
+        setObjects((p) => [...p, o]); setSelectedId(id);
+      };
+      im.onerror = () => setError("Could not read that image");
+      im.src = src;
+    };
+    fr.readAsDataURL(file);
+  }
+
+  function remove(id: string) {
+    setObjects((p) => p.filter((o) => o.id !== id));
+    imgs.current.delete(id);
+    setSelectedId(null);
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
+        const o = objects.find((x) => x.id === selectedId);
+        if (o && !(o.type === "text" && o.placeholder)) remove(selectedId);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId, objects]);
+
+  /** Clean trim-area PNG (no guides) — becomes the proof preview. */
+  async function exportPreview(): Promise<Blob> {
+    const pxPerMm = Math.min(8, 1000 / Math.max(W, H));
+    const host = document.createElement("div");
+    const stage = new K!.Stage({ container: host, width: W * pxPerMm, height: H * pxPerMm });
+    stage.scale({ x: pxPerMm, y: pxPerMm });
+    const layer = new K!.Layer();
+    stage.add(layer);
+    drawScene(K!, layer, { objects, bg, W, H, bleed, imgs: imgs.current });
+    layer.draw();
+    const dataUrl = stage.toDataURL({ pixelRatio: 1 });
+    stage.destroy();
+    return (await fetch(dataUrl)).blob();
+  }
+
+  async function save() {
+    setError(null);
+    if (!loggedIn) {
+      // draft is already in localStorage; come back here after login
+      router.push(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      return;
+    }
+    if (tab === "upload" && !artwork) return setError("Choose an artwork file first");
+    setSaving(true);
+    try {
+      const fd = new FormData();
+      const selection = { width_mm: W, height_mm: H, material: sel.m, quantity: sel.q, orientation: sel.o };
+      if (tab === "upload") {
+        fd.append("artwork", artwork!);
+        fd.append("payload", JSON.stringify({ product_slug: product.slug, source: "upload", selection }));
+      } else {
+        for (const o of objects) {
+          if (o.type === "image" && o.src) fd.append(`img_${o.id}`, await (await fetch(o.src)).blob(), o.name);
+        }
+        fd.append("preview", await exportPreview(), "preview.png");
+        fd.append("payload", JSON.stringify({
+          product_slug: product.slug, source: "designer", selection, background: bg,
+          objects: objects.map((o) => (o.type === "image" ? { ...o, src: undefined } : o)),
+        }));
+      }
+      const res = await fetch("/api/designs", { method: "POST", body: fd });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Could not save design");
+      try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+      router.push(`/checkout?design=${json.id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function pickArtwork(f: File | null) {
+    setError(null);
+    if (!f) return setArtwork(null);
+    const e = f.name.split(".").pop()?.toLowerCase() ?? "";
+    if (!ARTWORK_EXT.includes(e)) return setError("Artwork must be PDF, SVG, AI or PNG");
+    if (f.size > MAX_FILE) return setError("File is larger than 10 MB");
+    setArtwork(f);
+  }
+
+  // ---------------------------------------------------------------- UI
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-8">
+      <p className="font-mono text-xs tracking-widest text-accent">DESIGN</p>
+      <h1 className="mt-1 font-display text-3xl font-bold">{product.name}</h1>
+      <p className="mt-1 font-mono text-xs text-muted">
+        {W}×{H} mm · {sel.o} · {product.config.materials.find((m) => m.key === sel.m)?.label} · {sel.q.toLocaleString()} units
+      </p>
+
+      <div className="mt-5 flex gap-2" role="tablist">
+        {(["designer", "upload"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+            className={`rounded-full border px-4 py-2 text-sm ${tab === t ? "border-accent bg-accent text-white" : "border-line bg-card hover:border-accent"}`}>
+            {t === "designer" ? "Design in browser" : "Upload finished artwork"}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_340px]">
+        {/* ---- canvas / upload ---- */}
+        <section>
+          {tab === "designer" ? (
+            <>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <Btn onClick={addText}>+ Text</Btn>
+                <label className="cursor-pointer rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-accent">
+                  + Image
+                  <input type="file" accept="image/png,image/jpeg" className="sr-only"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) addImage(f); e.target.value = ""; }} />
+                </label>
+                <label className="flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-sm">
+                  Background
+                  <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Background colour"
+                    className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent" />
+                </label>
+                <Btn onClick={() => { setPreviewMode((p) => !p); setSelectedId(null); }} active={previewMode}>
+                  {previewMode ? "Back to editing" : "Proof preview"}
+                </Btn>
+              </div>
+              <div ref={wrapRef} className="overflow-hidden rounded-xl border border-line bg-paper2 p-3">
+                <div ref={hostRef} className="mx-auto w-fit shadow-md" />
+              </div>
+              <p className="mt-2 flex flex-wrap gap-x-4 font-mono text-[11px] text-muted">
+                <span><i className="mr-1 inline-block h-0.5 w-4 bg-[#d04a3a]" />bleed {bleed} mm</span>
+                <span><i className="mr-1 inline-block h-0.5 w-4 bg-ink" />trim</span>
+                <span><i className="mr-1 inline-block h-0.5 w-4 bg-accent" />printable area — artwork is locked inside</span>
+              </p>
+            </>
+          ) : (
+            <div className="rounded-xl border border-dashed border-line bg-card p-8">
+              <h2 className="font-display text-xl font-semibold">Already have print-ready artwork?</h2>
+              <p className="mt-1 text-sm text-muted">
+                PDF, SVG, AI or PNG up to 10 MB. Size it to {W + 2 * bleed}×{H + 2 * bleed} mm including {bleed} mm bleed.
+              </p>
+              <input type="file" accept=".pdf,.svg,.ai,.png" className="mt-5 block text-sm"
+                onChange={(e) => pickArtwork(e.target.files?.[0] ?? null)} />
+              {artwork && <p className="mt-3 text-sm text-accent">{artwork.name} · {(artwork.size / 1024).toFixed(0)} KB</p>}
+            </div>
+          )}
+        </section>
+
+        {/* ---- side panel ---- */}
+        <aside className="space-y-4">
+          {tab === "designer" && (
+            <div className="rounded-xl border border-line bg-card p-4">
+              <p className="font-mono text-xs tracking-widest text-muted">
+                {selected ? (selected.type === "text" ? "TEXT" : "IMAGE") : "SELECTION"}
+              </p>
+              {!selected && <p className="mt-2 text-sm text-muted">Click an item on the canvas to edit it.</p>}
+              {selected?.type === "text" && (
+                <TextPanel o={selected} onChange={(c) => updateText(selected.id, c)} onDelete={() => remove(selected.id)} />
+              )}
+              {selected?.type === "image" && (
+                <div className="mt-2 space-y-3 text-sm">
+                  <p className="truncate">{selected.name}</p>
+                  <p className="text-muted">Drag to move. Drag the corners to resize, the handle above to rotate.</p>
+                  <button onClick={() => remove(selected.id)} className="text-red-700 underline">Delete image</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-line bg-ink p-5 text-paper">
+            <p className="font-mono text-xs tracking-widest text-paper/60">ORDER TOTAL · INC. VAT</p>
+            <p className="mt-1 font-display text-3xl font-bold">{price ? formatMoney(price.total_pence) : "—"}</p>
+            {error && <p className="mt-3 text-sm text-warm" role="alert">{error}</p>}
+            <button onClick={save} disabled={saving || (tab === "designer" && !ready)}
+              className="mt-4 w-full rounded-full bg-accent px-5 py-3 font-medium text-white transition hover:brightness-110 disabled:opacity-50">
+              {saving ? "Saving…" : loggedIn ? "Save & continue →" : "Sign in to continue →"}
+            </button>
+            {!loggedIn && <p className="mt-2 text-xs text-paper/60">Your design is kept while you sign in.</p>}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- bits
+function Btn({ onClick, children, active }: { onClick: () => void; children: React.ReactNode; active?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active}
+      className={`rounded-full border px-4 py-2 text-sm transition ${active ? "border-accent bg-accent text-white" : "border-line bg-card hover:border-accent"}`}>
+      {children}
+    </button>
+  );
+}
+
+function TextPanel({ o, onChange, onDelete }: {
+  o: TextObj; onChange: (c: Partial<TextObj>) => void; onDelete: () => void;
+}) {
+  const pt = Math.round((o.size_mm / PT_TO_MM) * 10) / 10;
+  return (
+    <div className="mt-2 space-y-3 text-sm">
+      {o.placeholder && (
+        <p className="rounded-lg bg-accent/10 p-2 text-xs text-accent">
+          Auto-fit “{o.placeholder}”: shrinks between {o.min_pt}–{o.max_pt}pt to stay inside its area.
+        </p>
+      )}
+      <label className="block">
+        <span className="mb-1 block text-xs text-muted">Text</span>
+        <input value={o.text} maxLength={o.placeholder ? 40 : 120} onChange={(e) => onChange({ text: e.target.value })}
+          className="w-full rounded-lg border border-line bg-paper px-3 py-2 outline-none focus:border-accent" />
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">Font</span>
+          <select value={o.font} onChange={(e) => onChange({ font: e.target.value as FontKey })}
+            className="w-full rounded-lg border border-line bg-paper px-2 py-2">
+            {(Object.keys(FONTS) as FontKey[]).map((k) => <option key={k} value={k}>{FONTS[k].label}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">Colour</span>
+          <input type="color" value={o.color} onChange={(e) => onChange({ color: e.target.value })}
+            className="h-10 w-full cursor-pointer rounded-lg border border-line bg-paper" />
+        </label>
+      </div>
+      {!o.placeholder && (
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">Size · {pt} pt</span>
+          <input type="range" min={4} max={120} step={0.5} value={pt}
+            onChange={(e) => onChange({ size_mm: Number(e.target.value) * PT_TO_MM })} className="w-full accent-[#2f7d4f]" />
+        </label>
+      )}
+      <div className="flex items-center gap-2">
+        <Btn active={o.bold} onClick={() => onChange({ bold: !o.bold })}>Bold</Btn>
+        {(["left", "center", "right"] as const).map((a) => (
+          <Btn key={a} active={o.align === a} onClick={() => onChange({ align: a })}>{a[0].toUpperCase()}</Btn>
+        ))}
+      </div>
+      {!o.placeholder && <button onClick={onDelete} className="text-red-700 underline">Delete text</button>}
+    </div>
+  );
+}

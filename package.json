@@ -6,16 +6,31 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types scripts/pricing.test.ts && node --experimental-strip-types scripts/designer.test.ts && node --experimental-strip-types scripts/invoice.test.ts && node --experimental-strip-types scripts/print.test.ts && node --experimental-strip-types scripts/printfiles.test.ts && node --experimental-strip-types scripts/admin.test.ts && node --experimental-strip-types scripts/reports.test.ts && node --experimental-strip-types scripts/email.test.ts && node --experimental-strip-types scripts/templates.test.ts"
   },
   "dependencies": {
+    "@fontsource/arimo": "^5.3.0",
+    "@fontsource/cousine": "^5.3.0",
+    "@fontsource/tinos": "^5.3.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "fflate": "^0.8.3",
+    "framer-motion": "^14.14.0",
+    "konva": "^10.12.0",
     "next": "16.4.6",
+    "papaparse": "^5.7.1",
+    "pdf-lib": "^1.17.1",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "stripe": "^23.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
+    "@types/papaparse": "^5.5.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
