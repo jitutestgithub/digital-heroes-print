@@ -76,6 +76,7 @@ async function sendViaResend(to: string, msg: Rendered): Promise<boolean> {
     }),
     signal: AbortSignal.timeout(8000),
   });
+  if (!res.ok) console.error("[email] Resend rejected the message", res.status, (await res.text().catch(() => "")).slice(0, 300));
   return res.ok;
 }
 
