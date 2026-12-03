@@ -29,19 +29,19 @@ export default function ProofActions({ proofId, version }: { proofId: string; ve
   return (
     <div className="mt-4 space-y-3">
       {mode === "idle" ? (
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-col gap-2.5">
           <button
             disabled={busy}
             onClick={() => {
               if (window.confirm(`Approve proof v${version}? Once approved it goes to production and can’t be changed.`))
                 decide({ action: "approve" });
             }}
-            className="rounded-full bg-accent px-6 py-3 font-medium text-white transition hover:brightness-110 disabled:opacity-50"
+            className="w-full rounded-full bg-accent px-6 py-3 font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:brightness-110 disabled:opacity-50"
           >
             {busy ? "Saving…" : `Approve v${version}`}
           </button>
           <button disabled={busy} onClick={() => setMode("changes")}
-            className="rounded-full border border-line bg-card px-6 py-3 hover:border-accent">
+            className="w-full rounded-full border border-line bg-card px-6 py-3 transition hover:border-accent hover:text-accent">
             Request changes
           </button>
         </div>
