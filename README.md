@@ -2,7 +2,7 @@
 
 A subscription-free web-to-print platform for six print divisions: Labels & Stickers, Race & Event Numbers,
 MTB Boards, Stamps, Trophies and Laser-cut work. Customers configure a product, see the price live, design inside the
-print area, approve a versioned proof and pay per order. Staff run every job through an admin pipeline.
+print area (text, images, shapes, undo/redo, auto-fit placeholders), approve a versioned proof and pay per order. Staff run every job through an admin pipeline.
 
 Built for the Digital Heroes PRD (Level 2). Judgement calls are in [DECISIONS.md](DECISIONS.md).
 
@@ -60,6 +60,7 @@ it returns 503 instead (DECISIONS 7j).
 
 1. Push this repo to GitHub, then in a **new** Vercel account: Add New → Project → import it.
 2. Add the environment variables above, set `NEXT_PUBLIC_SITE_URL` to the Vercel URL, and deploy.
+   [`vercel.json`](vercel.json) pins server functions to `syd1`; change it to the Vercel region closest to your Supabase project (Supabase → Project Settings → General → Region) so database round trips stay short.
 3. Add the Stripe webhook for the deployed URL and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
 4. Create two demo accounts by signing up (a customer and an admin) and promote the admin with the SQL above.
 
