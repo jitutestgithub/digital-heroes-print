@@ -236,12 +236,26 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
       nodes.forEach((node, id) => {
         node.draggable(true);
         node.on("click tap", () => setSelectedId(id));
+        const guides: Konva.Line[] = [];
+        const clearGuides = () => { while (guides.length) guides.pop()!.destroy(); };
         node.on("dragmove", () => {
+          clearGuides();
           const sh = clampShift(objectBounds(boxOf(node)), area);
           if (sh.dx || sh.dy) node.position({ x: node.x() + sh.dx, y: node.y() + sh.dy });
+          // snap the object's centre to the printable area's centre, and show a guide
+          const b = objectBounds(boxOf(node));
+          const cx = area.x + area.w / 2, cy = area.y + area.h / 2, snap = 1.2;
+          const guide = (pts: number[]) => {
+            const ln = new K.Line({ points: pts, stroke: "#d04a3a", strokeWidth: 1, strokeScaleEnabled: false, dash: [4, 3], listening: false });
+            layer.add(ln); guides.push(ln);
+          };
+          if (Math.abs(b.x + b.w / 2 - cx) < snap) { node.x(node.x() + cx - (b.x + b.w / 2)); guide([cx, area.y, cx, area.y + area.h]); }
+          if (Math.abs(b.y + b.h / 2 - cy) < snap) { node.y(node.y() + cy - (b.y + b.h / 2)); guide([area.x, cy, area.x + area.w, cy]); }
         });
-        node.on("dragend", () =>
-          patch(id, (o) => ({ ...o, x: node.x(), y: node.y() })));
+        node.on("dragend", () => {
+          clearGuides();
+          patch(id, (o) => ({ ...o, x: node.x(), y: node.y() }));
+        });
         node.on("transformend", () => {
           const sx = node.scaleX(), sy = node.scaleY();
           const x = node.x(), y = node.y(), rotation = node.rotation();
@@ -446,6 +460,17 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
       if (mod && e.key.toLowerCase() === "d" && selectedId) { e.preventDefault(); duplicate(selectedId); return; }
+      const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (dir && selectedId && tab === "designer" && !previewMode) {
+        e.preventDefault();
+        const step = e.shiftKey ? 2 : 0.5; // mm
+        patch(selectedId, (o) => {
+          const next = { ...o, x: o.x + dir[0] * step, y: o.y + dir[1] * step };
+          const sh = clampShift(objectBounds(next), area);
+          return { ...next, x: next.x + sh.dx, y: next.y + sh.dy };
+        });
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
         const o = objects.find((x) => x.id === selectedId);
         if (o && !(o.type === "text" && o.placeholder)) remove(selectedId);
@@ -624,7 +649,7 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
                 {!selected && (
                   <div className="mt-3 flex items-center gap-3 rounded-xl border border-dashed border-line p-3 text-sm text-muted">
                     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-paper2">☝</span>
-                    Click an item on the canvas to edit it, or add text, images and shapes from the toolbar. Shortcuts: Ctrl+Z undo, Ctrl+D duplicate, Delete remove.
+                    Click an item on the canvas to edit it, or add text, images and shapes from the toolbar. Shortcuts: Ctrl+Z undo, Ctrl+D duplicate, arrow keys nudge, Delete remove.
                   </div>
                 )}
                 {selected?.type === "text" && (
@@ -695,6 +720,21 @@ function Btn({ onClick, children, active }: { onClick: () => void; children: Rea
   );
 }
 
+const SWATCHES = ["#000000", "#ffffff", "#c0392b", "#e67e22", "#f1c40f", "#2f7d4f", "#2980b9", "#8e44ad", "#7f8c8d", "#12170f"];
+
+/** One-click colour presets; the native colour input stays for anything else. */
+function Swatches({ value, onPick }: { value: string; onPick: (c: string) => void }) {
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Colour presets">
+      {SWATCHES.map((c) => (
+        <button key={c} type="button" onClick={() => onPick(c)} aria-label={`Colour ${c}`} title={c}
+          className={`h-5 w-5 rounded-full border transition hover:scale-110 ${value.toLowerCase() === c ? "border-accent ring-2 ring-accent/40" : "border-line"}`}
+          style={{ background: c }} />
+      ))}
+    </div>
+  );
+}
+
 function Chip({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
     <button type="button" onClick={onClick}
@@ -721,6 +761,7 @@ function ShapePanel({ o, onChange }: { o: ShapeObj; onChange: (c: Partial<ShapeO
             className="h-10 w-full cursor-pointer rounded-lg border border-line bg-paper" />
         </label>
       </div>
+      {hasFill && <Swatches value={o.fill} onPick={(c) => onChange({ fill: c })} />}
       <label className="flex items-center gap-2 text-xs text-muted">
         <input type="checkbox" checked={!hasFill}
           onChange={(e) => onChange({ fill: e.target.checked ? "none" : "#2f7d4f", stroke_mm: e.target.checked && o.stroke_mm === 0 ? 0.6 : o.stroke_mm })}
@@ -765,6 +806,9 @@ function TextPanel({ o, onChange, onDelete }: {
           <input type="color" value={o.color} onChange={(e) => onChange({ color: e.target.value })}
             className="h-10 w-full cursor-pointer rounded-lg border border-line bg-paper" />
         </label>
+      </div>
+      <div className="-mt-1">
+        <Swatches value={o.color} onPick={(c) => onChange({ color: c })} />
       </div>
       {!o.placeholder && (
         <label className="block">
