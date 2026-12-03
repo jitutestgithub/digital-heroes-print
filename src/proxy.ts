@@ -44,6 +44,8 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
+// Public pages (home, products, gallery, login) are deliberately NOT matched: they are static and
+// served from the CDN. Only guarded areas and server routes need the session refresh / route guard.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp)$).*)"],
+  matcher: ["/account/:path*", "/admin/:path*", "/checkout/:path*", "/design/:path*", "/api/:path*", "/auth/:path*"],
 };

@@ -25,6 +25,19 @@ export async function createClient() {
 }
 
 /**
+ * Anonymous, cookie-free client for PUBLIC catalogue reads (divisions, products, templates, gallery).
+ * It never touches cookies()/headers(), so pages that only use it can be statically generated and
+ * served from the CDN. RLS still applies: anon can only read what the public policies allow.
+ */
+export function createPublicClient() {
+  return createAdminClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+}
+
+/**
  * The verified signed-in user, looked up ONCE per request (React cache). The header, the page and
  * guards all call this, so a page costs one Supabase auth round trip instead of three.
  * getUser() (not getSession) so the JWT is verified by the auth server.

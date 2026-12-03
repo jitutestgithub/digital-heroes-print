@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getAdmin } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -38,5 +39,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/admin/temp
 
   const { error } = await svc.from("templates").update(b.data).eq("id", id);
   if (error) return NextResponse.json({ error: "Could not save" }, { status: 500 });
+  // catalogue pages are prerendered: refresh them now so the new price/template shows immediately
+  revalidatePath("/", "layout");
   return NextResponse.json({ ok: true });
 }

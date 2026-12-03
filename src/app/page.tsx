@@ -24,6 +24,9 @@ const FEATURES = [
 const CSV_ROWS = [["name", "number"], ["Asha K.", "101"], ["Ravi P.", "102"], ["Mei L.", "103"]];
 const FILE_NAMES = ["1042_RaceNumber_2026-03-20_101.pdf", "1042_RaceNumber_2026-03-20_102.pdf", "1042_RaceNumber_2026-03-20_103.pdf"];
 
+// public catalogue page: prerendered and refreshed in the background at most once a minute
+export const revalidate = 60;
+
 export default async function Home() {
   const [divisions, products] = await Promise.all([getDivisions(), getProducts()]);
 

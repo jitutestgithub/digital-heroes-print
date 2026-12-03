@@ -4,6 +4,9 @@ import { formatMoney, quote } from "@/lib/pricing";
 import Reveal from "@/components/Reveal";
 import WorkArt from "@/components/WorkArt";
 
+// public catalogue page: prerendered and refreshed in the background at most once a minute
+export const revalidate = 60;
+
 export default async function ProductsPage() {
   const [divisions, products] = await Promise.all([getDivisions(), getProducts()]);
 

@@ -3,6 +3,9 @@ import { getDivisions, getGallery, getProducts } from "@/lib/catalog";
 import GalleryExplorer from "@/components/GalleryExplorer";
 import Reveal from "@/components/Reveal";
 
+// public catalogue page: prerendered and refreshed in the background at most once a minute
+export const revalidate = 60;
+
 export const metadata = { title: "Work gallery — Digital Heroes Print" };
 
 export default async function GalleryPage() {

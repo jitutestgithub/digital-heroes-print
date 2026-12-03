@@ -1,6 +1,15 @@
 import { notFound } from "next/navigation";
-import { getProduct } from "@/lib/catalog";
+import { getProduct, getProducts } from "@/lib/catalog";
 import Configurator from "./Configurator";
+
+// public catalogue page: prerendered and refreshed in the background at most once a minute
+export const revalidate = 60;
+
+// prerender every product, addressable by its own slug or its division slug (tiles link by division)
+export async function generateStaticParams() {
+  const all = await getProducts();
+  return [...new Set(all.flatMap((p) => [p.slug, p.division_slug]).filter(Boolean))].map((slug) => ({ slug }));
+}
 
 export default async function ProductPage(props: PageProps<"/products/[slug]">) {
   const { slug } = await props.params;

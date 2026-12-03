@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createPublicClient } from "@/lib/supabase/server";
 import type { ProductConfig } from "@/lib/pricing";
 import type { PlaceholderDef } from "@/lib/designer";
 
@@ -154,7 +154,7 @@ const FALLBACK_PRODUCTS: Product[] = [
 
 export async function getDivisions(): Promise<Division[]> {
   if (!hasSupabase()) return FALLBACK_DIVISIONS;
-  const sb = await createClient();
+  const sb = createPublicClient();
   const { data, error } = await sb
     .from("divisions")
     .select("slug,name,tagline,is_live")
@@ -167,7 +167,7 @@ type ProductRow = Omit<Product, "division_slug"> & { divisions: { slug: string }
 
 export async function getProducts(): Promise<Product[]> {
   if (!hasSupabase()) return FALLBACK_PRODUCTS;
-  const sb = await createClient();
+  const sb = createPublicClient();
   const { data, error } = await sb
     .from("products")
     .select("id,slug,name,description,supports_csv_merge,config,divisions(slug)")
@@ -253,7 +253,7 @@ export async function getTemplate(product: Product): Promise<Template> {
   const fallback = FALLBACK_TEMPLATES[product.slug] ??
     { name: "Blank", bleed_mm: 3, dpi: 300, placeholders: [] };
   if (!hasSupabase()) return fallback;
-  const sb = await createClient();
+  const sb = createPublicClient();
   const { data } = await sb
     .from("templates")
     .select("name,bleed_mm,dpi,placeholders")
@@ -271,7 +271,7 @@ export type GalleryItem = { title: string; image_url: string; division_slug: str
 
 export async function getGallery(): Promise<GalleryItem[]> {
   if (!hasSupabase()) return [];
-  const sb = await createClient();
+  const sb = createPublicClient();
   const { data } = await sb
     .from("gallery_items")
     .select("title,image_url,divisions(slug)")
