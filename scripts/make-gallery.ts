@@ -15,9 +15,12 @@ mkdirSync(OUT, { recursive: true });
 
 type T = Partial<TextObj> & { text: string; x: number; y: number; w: number; size_mm: number; color: string };
 let n = 0;
-const text = (t: T): TextObj => ({
-  id: `t${n++}`, type: "text", font: "sans", bold: true, tracking_mm: 0, align: "center", rotation: 0, h: t.size_mm * 1.2, ...t,
-});
+// The engine places free (non-placeholder) text at its x, so centre it here against its real measured width.
+const text = (t: T): TextObj => {
+  const o: TextObj = { id: `t${n++}`, type: "text", font: "sans", bold: true, tracking_mm: 0, align: "center", rotation: 0, h: t.size_mm * 1.2, ...t };
+  if (o.align === "center") o.x = t.x + (t.w - measure(o, o.text, o.size_mm)) / 2;
+  return o;
+};
 
 type Job = { file: string; stage: string; w: number; h: number; bg: string; objects: DesignObject[] };
 const jobs: Job[] = [
