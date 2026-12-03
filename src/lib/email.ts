@@ -93,9 +93,13 @@ export async function deliverPending(svc: Svc, limit = 20): Promise<number> {
   try {
     const { data } = await svc.from("notifications")
       .select("id,kind,order_id,profiles(email,full_name),orders(order_number)")
-      .is("sent_at", null).order("id").limit(limit) as { data: Pending[] | null };
+      .is("sent_at", null)
+      // retry only recent events: an old undeliverable row must not be re-sent (and rate-limited) forever
+      .gte("created_at", new Date(Date.now() - 24 * 3600_000).toISOString())
+      .order("id").limit(limit) as { data: Pending[] | null };
     for (const n of data ?? []) {
       if (!n.profiles?.email || !n.orders || !(n.kind in COPY)) continue;
+      if (/@example.(com|org|net)$/i.test(n.profiles.email)) continue; // reserved domains can never receive mail
       const msg = renderEmail(n.kind, {
         orderNumber: n.orders.order_number, name: n.profiles.full_name ?? "", orderId: n.order_id,
         siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
