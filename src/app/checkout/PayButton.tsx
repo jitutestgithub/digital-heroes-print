@@ -25,7 +25,7 @@ export default function PayButton({ designId, reorderOf }: { designId: string; r
   return (
     <>
       <button onClick={pay} disabled={busy}
-        className="mt-5 w-full rounded-full bg-accent px-5 py-3 font-medium text-white transition hover:brightness-110 disabled:opacity-50">
+        className="mt-5 w-full rounded-full bg-accent px-5 py-3.5 text-base font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:brightness-110 disabled:opacity-50 disabled:hover:translate-y-0">
         {busy ? "Redirecting…" : "Pay now →"}
       </button>
       {error && <p className="mt-3 text-sm text-warm" role="alert">{error}</p>}

@@ -59,24 +59,41 @@ export default async function SuccessPage(props: PageProps<"/checkout/success">)
     problem = "We couldn't finish setting up your order. Your payment is safe — contact us and quote this page.";
   }
 
+  const STEPS = ["Your proof is prepared from your design", "You approve it, or ask for changes", "We print and ship"];
+
   return (
-    <div className="mx-auto max-w-xl px-4 py-16 text-center">
+    <div className="mx-auto max-w-xl px-4 py-14 text-center sm:py-20">
       {result ? (
         <>
-          <p className="font-mono text-xs tracking-widest text-accent">PAYMENT RECEIVED</p>
-          <h1 className="mt-3 font-display text-4xl font-bold">Order #{result.order_number} is in.</h1>
-          <p className="mt-3 text-muted">
-            Next: approve your proof. Nothing is printed until you do.
-          </p>
-          <Link href={`/account/orders/${result.id}`} className="mt-8 inline-block rounded-full bg-accent px-6 py-3 font-medium text-white hover:brightness-110">
-            View order →
-          </Link>
+          <span aria-hidden className="mx-auto grid h-16 w-16 animate-[pageIn_0.5s_ease-out_both] place-items-center rounded-full bg-accent text-3xl text-white ring-8 ring-accent/15">✓</span>
+          <p className="mt-6 font-mono text-xs tracking-widest text-accent">PAYMENT RECEIVED</p>
+          <h1 className="mt-2 text-balance font-display text-4xl font-bold">Order #{result.order_number} is in.</h1>
+          <p className="mt-3 text-muted">Nothing is printed until you approve your proof.</p>
+
+          <ol className="mx-auto mt-8 max-w-sm space-y-3 rounded-2xl border border-line bg-card p-5 text-left text-sm">
+            {STEPS.map((s, i) => (
+              <li key={s} className="flex items-center gap-3">
+                <span aria-hidden className={`grid h-6 w-6 shrink-0 place-items-center rounded-full font-mono text-[11px] ${i === 0 ? "bg-accent text-white" : "border border-line bg-paper2 text-muted"}`}>{i + 1}</span>
+                {s}
+              </li>
+            ))}
+          </ol>
+
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Link href={`/account/orders/${result.id}`} className="rounded-full bg-accent px-6 py-3 font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:brightness-110">
+              View order →
+            </Link>
+            <Link href="/account" className="rounded-full border border-line bg-card px-6 py-3 font-medium transition hover:border-accent hover:text-accent">
+              Back to account
+            </Link>
+          </div>
         </>
       ) : (
         <>
-          <h1 className="font-display text-3xl font-bold">Something went wrong</h1>
+          <span aria-hidden className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-warm/20 text-2xl text-[#7a4510]">!</span>
+          <h1 className="mt-5 font-display text-3xl font-bold">Something went wrong</h1>
           <p className="mt-3 text-muted" role="alert">{problem}</p>
-          <Link href="/account" className="mt-6 inline-block underline">Back to account</Link>
+          <Link href="/account" className="mt-6 inline-block rounded-full border border-line bg-card px-6 py-3 transition hover:border-accent hover:text-accent">Back to account</Link>
         </>
       )}
     </div>

@@ -407,98 +407,142 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
   }
 
   // ---------------------------------------------------------------- UI
-  return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      <p className="font-mono text-xs tracking-widest text-accent">DESIGN</p>
-      <h1 className="mt-1 font-display text-3xl font-bold">{product.name}</h1>
-      <p className="mt-1 font-mono text-xs text-muted">
-        {W}×{H} mm · {sel.o} · {product.config.materials.find((m) => m.key === sel.m)?.label} · {sel.q.toLocaleString()} units
-      </p>
+  const materialLabel = product.config.materials.find((m) => m.key === sel.m)?.label;
+  const specs = [`${W}×${H} mm`, sel.o, materialLabel, `${sel.q.toLocaleString()} units`].filter(Boolean) as string[];
+  const [dragOver, setDragOver] = useState(false);
 
-      <div className="mt-5 flex gap-2" role="tablist">
-        {(["designer", "upload"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={`rounded-full border px-4 py-2 text-sm ${tab === t ? "border-accent bg-accent text-white" : "border-line bg-card hover:border-accent"}`}>
-            {t === "designer" ? "Design in browser" : "Upload finished artwork"}
-          </button>
-        ))}
+  return (
+    <div>
+      <div className="relative overflow-hidden border-b border-line">
+        <div aria-hidden className="bg-grid pointer-events-none absolute inset-0" />
+        <div className="relative mx-auto max-w-6xl px-4 py-6 sm:py-8">
+          <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] tracking-widest sm:text-[11px]" aria-label="Order steps">
+            {["CONFIGURE", "DESIGN", "REVIEW & PAY", "PROOF"].map((s, i) => (
+              <li key={s} aria-current={i === 1 ? "step" : undefined} className="flex items-center gap-2">
+                <span className={i === 0 ? "text-accent" : i === 1 ? "rounded-full bg-accent px-2.5 py-0.5 text-white" : "text-muted"}>
+                  {i === 0 ? "✓ " : `${i + 1} · `}{s}
+                </span>
+                {i < 3 && <span aria-hidden className="text-line">—</span>}
+              </li>
+            ))}
+          </ol>
+          <h1 className="mt-3 font-display text-3xl font-bold sm:text-4xl">{product.name}</h1>
+          <ul className="mt-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
+            {specs.map((s) => <li key={s} className="rounded-md border border-line bg-card px-2 py-0.5">{s}</li>)}
+          </ul>
+        </div>
       </div>
 
-      <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_340px]">
-        {/* ---- canvas / upload ---- */}
-        <section>
-          {tab === "designer" ? (
-            <>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <Btn onClick={addText}>+ Text</Btn>
-                <label className="cursor-pointer rounded-full border border-line bg-card px-4 py-2 text-sm hover:border-accent">
-                  + Image
-                  <input type="file" accept="image/png,image/jpeg" className="sr-only"
-                    onChange={(e) => { const f = e.target.files?.[0]; if (f) addImage(f); e.target.value = ""; }} />
-                </label>
-                <label className="flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-sm">
-                  Background
-                  <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Background colour"
-                    className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent" />
-                </label>
-                <Btn onClick={() => { setPreviewMode((p) => !p); setSelectedId(null); }} active={previewMode}>
-                  {previewMode ? "Back to editing" : "Proof preview"}
-                </Btn>
-              </div>
-              <div ref={wrapRef} className="overflow-hidden rounded-xl border border-line bg-paper2 p-3">
-                <div ref={hostRef} className="mx-auto w-fit shadow-md" />
-              </div>
-              <p className="mt-2 flex flex-wrap gap-x-4 font-mono text-[11px] text-muted">
-                <span><i className="mr-1 inline-block h-0.5 w-4 bg-[#d04a3a]" />bleed {bleed} mm</span>
-                <span><i className="mr-1 inline-block h-0.5 w-4 bg-ink" />trim</span>
-                <span><i className="mr-1 inline-block h-0.5 w-4 bg-accent" />printable area — artwork is locked inside</span>
-              </p>
-            </>
-          ) : (
-            <div className="rounded-xl border border-dashed border-line bg-card p-8">
-              <h2 className="font-display text-xl font-semibold">Already have print-ready artwork?</h2>
-              <p className="mt-1 text-sm text-muted">
-                PDF, SVG, AI or PNG up to 10 MB. Size it to {W + 2 * bleed}×{H + 2 * bleed} mm including {bleed} mm bleed.
-              </p>
-              <input type="file" accept=".pdf,.svg,.ai,.png" className="mt-5 block text-sm"
-                onChange={(e) => pickArtwork(e.target.files?.[0] ?? null)} />
-              {artwork && <p className="mt-3 text-sm text-accent">{artwork.name} · {(artwork.size / 1024).toFixed(0)} KB</p>}
-            </div>
-          )}
-        </section>
-
-        {/* ---- side panel ---- */}
-        <aside className="space-y-4">
-          {tab === "designer" && (
-            <div className="rounded-xl border border-line bg-card p-4">
-              <p className="font-mono text-xs tracking-widest text-muted">
-                {selected ? (selected.type === "text" ? "TEXT" : "IMAGE") : "SELECTION"}
-              </p>
-              {!selected && <p className="mt-2 text-sm text-muted">Click an item on the canvas to edit it.</p>}
-              {selected?.type === "text" && (
-                <TextPanel o={selected} onChange={(c) => updateText(selected.id, c)} onDelete={() => remove(selected.id)} />
-              )}
-              {selected?.type === "image" && (
-                <div className="mt-2 space-y-3 text-sm">
-                  <p className="truncate">{selected.name}</p>
-                  <p className="text-muted">Drag to move. Drag the corners to resize, the handle above to rotate.</p>
-                  <button onClick={() => remove(selected.id)} className="text-red-700 underline">Delete image</button>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-line bg-ink p-5 text-paper">
-            <p className="font-mono text-xs tracking-widest text-paper/60">ORDER TOTAL · INC. VAT</p>
-            <p className="mt-1 font-display text-3xl font-bold">{price ? formatMoney(price.total_pence) : "—"}</p>
-            {error && <p className="mt-3 text-sm text-warm" role="alert">{error}</p>}
-            <button onClick={save} disabled={saving || (tab === "designer" && !ready)}
-              className="mt-4 w-full rounded-full bg-accent px-5 py-3 font-medium text-white transition hover:brightness-110 disabled:opacity-50">
-              {saving ? "Saving…" : loggedIn ? "Save & continue →" : "Sign in to continue →"}
+      <div className="mx-auto max-w-6xl px-4 py-6">
+        <div role="tablist" className="inline-flex gap-1 rounded-full bg-paper2 p-1">
+          {(["designer", "upload"] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+              className={`rounded-full px-4 py-2 text-sm font-medium transition ${tab === t ? "bg-card shadow-sm" : "text-muted hover:text-ink"}`}>
+              {t === "designer" ? "Design in browser" : "Upload finished artwork"}
             </button>
-            {!loggedIn && <p className="mt-2 text-xs text-paper/60">Your design is kept while you sign in.</p>}
-          </div>
-        </aside>
+          ))}
+        </div>
+
+        <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_340px]">
+          {/* ---- canvas / upload ---- */}
+          <section className="min-w-0">
+            {tab === "designer" ? (
+              <>
+                <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2">
+                  <Btn onClick={addText}><span aria-hidden className="mr-1 font-serif font-bold">T</span>Text</Btn>
+                  <label className="cursor-pointer rounded-full border border-line bg-card px-4 py-2 text-sm transition hover:border-accent hover:text-accent">
+                    <span aria-hidden className="mr-1">▣</span>Image
+                    <input type="file" accept="image/png,image/jpeg" className="sr-only"
+                      onChange={(e) => { const f = e.target.files?.[0]; if (f) addImage(f); e.target.value = ""; }} />
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-sm transition hover:border-accent">
+                    Background
+                    <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Background colour"
+                      className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent" />
+                  </label>
+                  <span aria-hidden className="mx-1 hidden h-6 w-px bg-line sm:block" />
+                  <Btn onClick={() => { setPreviewMode((p) => !p); setSelectedId(null); }} active={previewMode}>
+                    {previewMode ? "← Back to editing" : "Proof preview"}
+                  </Btn>
+                </div>
+                <div ref={wrapRef}
+                  className="overflow-hidden rounded-2xl border border-line bg-paper2 p-4 sm:p-6"
+                  style={{ backgroundImage: "radial-gradient(color-mix(in srgb, var(--line) 80%, transparent) 1px, transparent 1px)", backgroundSize: "18px 18px" }}>
+                  <div ref={hostRef} className="mx-auto w-fit shadow-[0_18px_40px_-18px_rgba(18,23,15,0.55)]" />
+                </div>
+                <ul className="mt-3 flex flex-wrap gap-2 font-mono text-[11px] text-muted">
+                  <li className="flex items-center rounded-full border border-line bg-card px-2.5 py-1"><i className="mr-1.5 inline-block h-0.5 w-4 bg-[#d04a3a]" />bleed {bleed} mm</li>
+                  <li className="flex items-center rounded-full border border-line bg-card px-2.5 py-1"><i className="mr-1.5 inline-block h-0.5 w-4 bg-ink" />trim</li>
+                  <li className="flex items-center rounded-full border border-line bg-card px-2.5 py-1"><i className="mr-1.5 inline-block h-0.5 w-4 bg-accent" />printable area, artwork is locked inside</li>
+                </ul>
+              </>
+            ) : (
+              <label
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => { e.preventDefault(); setDragOver(false); pickArtwork(e.dataTransfer.files?.[0] ?? null); }}
+                className={`block cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition sm:p-12 ${dragOver ? "border-accent bg-accent/5" : "border-line bg-card hover:border-accent"}`}>
+                <span aria-hidden className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-accent/10 text-2xl text-accent">↑</span>
+                <h2 className="mt-4 font-display text-xl font-semibold">Already have print-ready artwork?</h2>
+                <p className="mx-auto mt-1 max-w-md text-sm text-muted">
+                  Drop a PDF, SVG, AI or PNG here (up to 10 MB), or click to choose. Size it to {W + 2 * bleed}×{H + 2 * bleed} mm including {bleed} mm bleed.
+                </p>
+                <input type="file" accept=".pdf,.svg,.ai,.png" className="sr-only"
+                  onChange={(e) => pickArtwork(e.target.files?.[0] ?? null)} />
+                {artwork
+                  ? <p className="mx-auto mt-5 inline-flex items-center gap-2 rounded-full bg-accent/10 px-4 py-2 text-sm text-accent"><span aria-hidden>✓</span>{artwork.name} · {(artwork.size / 1024).toFixed(0)} KB</p>
+                  : <span className="mt-5 inline-block rounded-full border border-line px-4 py-2 text-sm">Choose a file</span>}
+              </label>
+            )}
+          </section>
+
+          {/* ---- side panel ---- */}
+          <aside className="space-y-4 lg:sticky lg:top-6 lg:h-fit">
+            {tab === "designer" && (
+              <div className="rounded-2xl border border-line bg-card p-4">
+                <p className="font-mono text-xs tracking-widest text-muted">
+                  {selected ? (selected.type === "text" ? "EDIT TEXT" : "EDIT IMAGE") : "SELECTION"}
+                </p>
+                {!selected && (
+                  <div className="mt-3 flex items-center gap-3 rounded-xl border border-dashed border-line p-3 text-sm text-muted">
+                    <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-paper2">☝</span>
+                    Click an item on the canvas to edit it, or add text and images from the toolbar.
+                  </div>
+                )}
+                {selected?.type === "text" && (
+                  <TextPanel o={selected} onChange={(c) => updateText(selected.id, c)} onDelete={() => remove(selected.id)} />
+                )}
+                {selected?.type === "image" && (
+                  <div className="mt-2 space-y-3 text-sm">
+                    <p className="truncate font-medium">{selected.name}</p>
+                    <p className="text-muted">Drag to move. Drag the corners to resize, the handle above to rotate.</p>
+                    <button onClick={() => remove(selected.id)} className="text-red-700 underline">Delete image</button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-line bg-ink p-5 text-paper">
+              <p className="font-mono text-xs tracking-widest text-paper/60">ORDER TOTAL · INC. VAT</p>
+              <p className="mt-1 font-display text-4xl font-bold">{price ? formatMoney(price.total_pence) : "—"}</p>
+              {price && (
+                <dl className="mt-3 space-y-1 border-t border-paper/15 pt-3 text-sm">
+                  <div className="flex justify-between"><dt className="text-paper/65">Per unit</dt><dd>{formatMoney(price.unit_price_pence)}</dd></div>
+                  {price.discount_percent > 0 && (
+                    <div className="flex justify-between"><dt className="text-paper/65">Volume discount</dt><dd className="text-warm">−{price.discount_percent}%</dd></div>
+                  )}
+                </dl>
+              )}
+              {error && <p className="mt-3 rounded-lg bg-warm/15 px-3 py-2 text-sm text-warm" role="alert">{error}</p>}
+              <button onClick={save} disabled={saving || (tab === "designer" && !ready)}
+                className="mt-4 w-full rounded-full bg-accent px-5 py-3 font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:brightness-110 disabled:opacity-50 disabled:hover:translate-y-0">
+                {saving ? "Saving…" : loggedIn ? "Save & continue →" : "Sign in to continue →"}
+              </button>
+              {!loggedIn && <p className="mt-2 text-xs text-paper/60">Your design is kept while you sign in.</p>}
+              <p className="mt-3 font-mono text-[10px] tracking-widest text-paper/45">NOTHING PRINTS UNTIL YOU APPROVE A PROOF</p>
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
   );
@@ -508,7 +552,7 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
 function Btn({ onClick, children, active }: { onClick: () => void; children: React.ReactNode; active?: boolean }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active}
-      className={`rounded-full border px-4 py-2 text-sm transition ${active ? "border-accent bg-accent text-white" : "border-line bg-card hover:border-accent"}`}>
+      className={`rounded-full border px-4 py-2 text-sm transition ${active ? "border-accent bg-accent text-white" : "border-line bg-card hover:border-accent hover:text-accent"}`}>
       {children}
     </button>
   );
@@ -518,6 +562,7 @@ function TextPanel({ o, onChange, onDelete }: {
   o: TextObj; onChange: (c: Partial<TextObj>) => void; onDelete: () => void;
 }) {
   const pt = Math.round((o.size_mm / PT_TO_MM) * 10) / 10;
+  const field = "w-full rounded-lg border border-line bg-paper px-3 py-2 outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20";
   return (
     <div className="mt-2 space-y-3 text-sm">
       {o.placeholder && (
@@ -527,14 +572,12 @@ function TextPanel({ o, onChange, onDelete }: {
       )}
       <label className="block">
         <span className="mb-1 block text-xs text-muted">Text</span>
-        <input value={o.text} maxLength={o.placeholder ? 40 : 120} onChange={(e) => onChange({ text: e.target.value })}
-          className="w-full rounded-lg border border-line bg-paper px-3 py-2 outline-none focus:border-accent" />
+        <input value={o.text} maxLength={o.placeholder ? 40 : 120} onChange={(e) => onChange({ text: e.target.value })} className={field} />
       </label>
       <div className="grid grid-cols-2 gap-3">
         <label className="block">
           <span className="mb-1 block text-xs text-muted">Font</span>
-          <select value={o.font} onChange={(e) => onChange({ font: e.target.value as FontKey })}
-            className="w-full rounded-lg border border-line bg-paper px-2 py-2">
+          <select value={o.font} onChange={(e) => onChange({ font: e.target.value as FontKey })} className={`${field} px-2`}>
             {(Object.keys(FONTS) as FontKey[]).map((k) => <option key={k} value={k}>{FONTS[k].label}</option>)}
           </select>
         </label>
@@ -546,13 +589,13 @@ function TextPanel({ o, onChange, onDelete }: {
       </div>
       {!o.placeholder && (
         <label className="block">
-          <span className="mb-1 block text-xs text-muted">Size · {pt} pt</span>
+          <span className="mb-1 flex justify-between text-xs text-muted"><span>Size</span><span className="font-mono">{pt} pt</span></span>
           <input type="range" min={4} max={120} step={0.5} value={pt}
             onChange={(e) => onChange({ size_mm: Number(e.target.value) * PT_TO_MM })} className="w-full accent-[#2f7d4f]" />
         </label>
       )}
       <div className="flex items-center gap-2">
-        <Btn active={o.bold} onClick={() => onChange({ bold: !o.bold })}>Bold</Btn>
+        <Btn active={o.bold} onClick={() => onChange({ bold: !o.bold })}><b>B</b></Btn>
         {(["left", "center", "right"] as const).map((a) => (
           <Btn key={a} active={o.align === a} onClick={() => onChange({ align: a })}>{a[0].toUpperCase()}</Btn>
         ))}
