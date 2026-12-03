@@ -51,7 +51,16 @@ export type ImageObj = Base & {
   path?: string;
 };
 
-export type DesignObject = TextObj | ImageObj;
+/** Simple vector shape. Drawn identically by the editor, the PDF and the PNG engines. */
+export type ShapeObj = Base & {
+  type: "shape";
+  shape: "rect" | "ellipse";
+  fill: string;           // #rrggbb, or "none"
+  stroke: string;         // #rrggbb
+  stroke_mm: number;      // 0 = no outline
+};
+
+export type DesignObject = TextObj | ImageObj | ShapeObj;
 
 export type PlaceholderDef = {
   key: string; x: number; y: number; w: number; h: number; default_text: string;

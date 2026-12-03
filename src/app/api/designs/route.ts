@@ -33,6 +33,14 @@ const textObj = z.object({
   placeholder: z.string().max(40).optional(),
 });
 const imageObj = z.object({ ...baseObj, type: z.literal("image"), name: z.string().max(120) });
+const shapeObj = z.object({
+  ...baseObj,
+  type: z.literal("shape"),
+  shape: z.enum(["rect", "ellipse"]),
+  fill: z.union([hex, z.literal("none")]),
+  stroke: hex,
+  stroke_mm: z.number().min(0).max(20),
+});
 
 const payloadSchema = z.object({
   product_slug: z.string().min(1).max(80),
@@ -42,7 +50,7 @@ const payloadSchema = z.object({
     material: z.string().max(60), quantity: z.number(), orientation: z.string().max(20),
   }),
   background: hex.optional(),
-  objects: z.array(z.discriminatedUnion("type", [textObj, imageObj])).max(MAX_OBJECTS).optional(),
+  objects: z.array(z.discriminatedUnion("type", [textObj, imageObj, shapeObj])).max(MAX_OBJECTS).optional(),
 });
 
 class Bad extends Error {}
@@ -164,6 +172,10 @@ export async function POST(request: Request) {
           if (!insideArea(objectBounds(t), area))
             throw bad(`${label} is outside the printable area`);
           clean.push(t);
+        } else if (o.type === "shape") {
+          if (o.w <= 0 || o.h <= 0) throw bad(`${label}: invalid size`);
+          if (!insideArea(objectBounds(o), area)) throw bad(`${label} is outside the printable area`);
+          clean.push({ ...o });
         } else {
           if (o.w <= 0 || o.h <= 0) throw bad(`${label}: invalid size`);
           if (!insideArea(objectBounds(o), area)) throw bad(`${label} is outside the printable area`);

@@ -6,7 +6,7 @@ import type Konva from "konva";
 import { formatMoney, quote, type ProductConfig } from "@/lib/pricing";
 import {
   FONTS, PT_TO_MM, clampShift, fitFontSize, insideArea, objectBounds, placeholderBox, printArea,
-  type DesignObject, type FontKey, type ImageObj, type TextObj,
+  type DesignObject, type FontKey, type ImageObj, type ShapeObj, type TextObj,
 } from "@/lib/designer";
 import type { Template } from "@/lib/catalog";
 
@@ -67,6 +67,18 @@ function drawScene(
         letterSpacing: ob.tracking_mm, align: ob.align, wrap: "none",
         width: ob.placeholder ? ob.box_w : undefined,
       });
+    } else if (ob.type === "shape") {
+      const look = {
+        fill: ob.fill === "none" ? undefined : ob.fill,
+        stroke: ob.stroke_mm > 0 ? ob.stroke : undefined, strokeWidth: ob.stroke_mm,
+        rotation: ob.rotation, hitStrokeWidth: Math.max(ob.stroke_mm, 2),
+      };
+      n = ob.shape === "rect"
+        ? new K.Rect({ x: ob.x, y: ob.y, width: ob.w, height: ob.h, ...look })
+        // ellipse is centre-based in Konva; the offset keeps x/y as the top-left like every other object
+        : new K.Ellipse({
+            x: ob.x, y: ob.y, radiusX: ob.w / 2, radiusY: ob.h / 2, offsetX: -ob.w / 2, offsetY: -ob.h / 2, ...look,
+          });
     } else {
       const img = o.imgs.get(ob.id);
       if (img) n = new K.Image({ image: img, x: ob.x, y: ob.y, width: ob.w, height: ob.h, rotation: ob.rotation });
@@ -235,7 +247,7 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
           const x = node.x(), y = node.y(), rotation = node.rotation();
           node.scale({ x: 1, y: 1 });
           patch(id, (o) => {
-            if (o.type === "image") return { ...o, x, y, rotation, w: o.w * sx, h: o.h * sy };
+            if (o.type === "image" || o.type === "shape") return { ...o, x, y, rotation, w: o.w * sx, h: o.h * sy };
             if (o.placeholder) return { ...o, x, y, rotation };
             const size = Math.min(300 * PT_TO_MM, Math.max(1.5 * PT_TO_MM, o.size_mm * sx));
             return relayout(K, { ...o, x, y, rotation, size_mm: size, tracking_mm: o.tracking_mm * sx });
@@ -247,10 +259,12 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
       const obj = objects.find((o) => o.id === selectedId);
       if (current && obj) {
         const tr = new K.Transformer({
-          nodes: [current], keepRatio: true, flipEnabled: false,
+          nodes: [current], keepRatio: obj.type !== "shape", flipEnabled: false,
           rotationSnaps: [0, 45, 90, 135, 180, 225, 270, 315],
           enabledAnchors: obj.type === "text" && obj.placeholder
-            ? [] : ["top-left", "top-right", "bottom-left", "bottom-right"],
+            ? [] : obj.type === "shape"
+              ? ["top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center", "bottom-right"]
+              : ["top-left", "top-right", "bottom-left", "bottom-right"],
           borderStroke: "#2f7d4f", anchorStroke: "#2f7d4f", anchorSize: 9,
           // The print-area lock: refuse any resize/rotate that would leave the printable area.
           boundBoxFunc: (oldBox, newBox) => {
@@ -332,10 +346,106 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
     setSelectedId(null);
   }
 
+  function addShape(shape: ShapeObj["shape"]) {
+    const w = area.w * 0.4, h = shape === "rect" ? area.h * 0.3 : Math.min(area.w * 0.4, area.h * 0.4);
+    const o: ShapeObj = {
+      id: uid(), type: "shape", shape, fill: "#2f7d4f", stroke: "#12170f", stroke_mm: 0, rotation: 0, w, h,
+      x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2,
+    };
+    setObjects((p) => [...p, o]); setSelectedId(o.id);
+  }
+
+  function duplicate(id: string) {
+    const src = objects.find((o) => o.id === id);
+    if (!src || (src.type === "text" && src.placeholder)) return;
+    const copy: DesignObject = { ...src, id: uid() };
+    if (copy.type === "image") { const im = imgs.current.get(id); if (im) imgs.current.set(copy.id, im); }
+    // nudge, then pull back inside the printable area
+    copy.x += 3; copy.y += 3;
+    const sh = clampShift(objectBounds(copy), area);
+    copy.x += sh.dx; copy.y += sh.dy;
+    setObjects((p) => [...p, copy]); setSelectedId(copy.id);
+  }
+
+  function reorder(id: string, to: "front" | "back") {
+    setObjects((p) => {
+      const o = p.find((x) => x.id === id);
+      if (!o) return p;
+      const rest = p.filter((x) => x.id !== id);
+      return to === "front" ? [...rest, o] : [o, ...rest];
+    });
+  }
+
+  /** Centre an object on the printable area, along one axis. */
+  function centre(id: string, axis: "x" | "y") {
+    patch(id, (o) => {
+      const b = objectBounds(o);
+      return axis === "x"
+        ? { ...o, x: o.x + (area.x + area.w / 2 - (b.x + b.w / 2)) }
+        : { ...o, y: o.y + (area.y + area.h / 2 - (b.y + b.h / 2)) };
+    });
+  }
+
+  /** Rotate by 90 degrees about the object's centre, then keep it inside the printable area. */
+  function rotate90(id: string) {
+    patch(id, (o) => {
+      const r0 = (o.rotation * Math.PI) / 180;
+      const cx = o.x + (o.w / 2) * Math.cos(r0) - (o.h / 2) * Math.sin(r0);
+      const cy = o.y + (o.w / 2) * Math.sin(r0) + (o.h / 2) * Math.cos(r0);
+      const rotation = (o.rotation + 90) % 360, r = (rotation * Math.PI) / 180;
+      const next = {
+        ...o, rotation,
+        x: cx - (o.w / 2) * Math.cos(r) + (o.h / 2) * Math.sin(r),
+        y: cy - (o.w / 2) * Math.sin(r) - (o.h / 2) * Math.cos(r),
+      };
+      const sh = clampShift(objectBounds(next), area);
+      return { ...next, x: next.x + sh.dx, y: next.y + sh.dy };
+    });
+  }
+
+  // -------- undo / redo (snapshots of the object list)
+  const past = useRef<DesignObject[][]>([]);
+  const future = useRef<DesignObject[][]>([]);
+  const last = useRef<DesignObject[] | null>(null);
+  const restoring = useRef(false);
+  const [hist, setHist] = useState({ undo: 0, redo: 0 }); // history lives in refs; this mirrors its sizes for the buttons
+  const syncHist = () => setHist({ undo: past.current.length, redo: future.current.length });
+  useEffect(() => {
+    if (!ready) return;
+    if (restoring.current) { restoring.current = false; last.current = objects; return; }
+    if (last.current && last.current !== objects) {
+      past.current = [...past.current.slice(-49), last.current];
+      future.current = [];
+      syncHist();
+    }
+    last.current = objects;
+  }, [objects, ready]);
+
+  function undo() {
+    const prev = past.current.pop();
+    if (!prev) return;
+    future.current.push(objects);
+    restoring.current = true;
+    setObjects(prev); syncHist();
+    if (selectedId && !prev.some((o) => o.id === selectedId)) setSelectedId(null);
+  }
+  function redo() {
+    const next = future.current.pop();
+    if (!next) return;
+    past.current.push(objects);
+    restoring.current = true;
+    setObjects(next); syncHist();
+    if (selectedId && !next.some((o) => o.id === selectedId)) setSelectedId(null);
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+      if (mod && e.key.toLowerCase() === "d" && selectedId) { e.preventDefault(); duplicate(selectedId); return; }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
         const o = objects.find((x) => x.id === selectedId);
         if (o && !(o.type === "text" && o.placeholder)) remove(selectedId);
@@ -343,6 +453,7 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, objects]);
 
   /** Clean trim-area PNG (no guides) — becomes the proof preview. */
@@ -450,6 +561,8 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2">
                   <Btn onClick={addText}><span aria-hidden className="mr-1 font-serif font-bold">T</span>Text</Btn>
+                  <Btn onClick={() => addShape("rect")}><span aria-hidden className="mr-1">■</span>Rectangle</Btn>
+                  <Btn onClick={() => addShape("ellipse")}><span aria-hidden className="mr-1">●</span>Circle</Btn>
                   <label className="cursor-pointer rounded-full border border-line bg-card px-4 py-2 text-sm transition hover:border-accent hover:text-accent">
                     <span aria-hidden className="mr-1">▣</span>Image
                     <input type="file" accept="image/png,image/jpeg" className="sr-only"
@@ -460,6 +573,11 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
                     <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Background colour"
                       className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent" />
                   </label>
+                  <span aria-hidden className="mx-1 hidden h-6 w-px bg-line sm:block" />
+                  <button type="button" onClick={undo} disabled={!hist.undo} title="Undo (Ctrl+Z)" aria-label="Undo"
+                    className="rounded-full border border-line bg-card px-3.5 py-2 text-sm transition hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-ink">↶</button>
+                  <button type="button" onClick={redo} disabled={!hist.redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo"
+                    className="rounded-full border border-line bg-card px-3.5 py-2 text-sm transition hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-ink">↷</button>
                   <span aria-hidden className="mx-1 hidden h-6 w-px bg-line sm:block" />
                   <Btn onClick={() => { setPreviewMode((p) => !p); setSelectedId(null); }} active={previewMode}>
                     {previewMode ? "← Back to editing" : "Proof preview"}
@@ -501,22 +619,41 @@ export default function Designer({ product, sel, template, loggedIn }: Props) {
             {tab === "designer" && (
               <div className="rounded-2xl border border-line bg-card p-4">
                 <p className="font-mono text-xs tracking-widest text-muted">
-                  {selected ? (selected.type === "text" ? "EDIT TEXT" : "EDIT IMAGE") : "SELECTION"}
+                  {selected ? (selected.type === "text" ? "EDIT TEXT" : selected.type === "shape" ? "EDIT SHAPE" : "EDIT IMAGE") : "SELECTION"}
                 </p>
                 {!selected && (
                   <div className="mt-3 flex items-center gap-3 rounded-xl border border-dashed border-line p-3 text-sm text-muted">
                     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-paper2">☝</span>
-                    Click an item on the canvas to edit it, or add text and images from the toolbar.
+                    Click an item on the canvas to edit it, or add text, images and shapes from the toolbar. Shortcuts: Ctrl+Z undo, Ctrl+D duplicate, Delete remove.
                   </div>
                 )}
                 {selected?.type === "text" && (
                   <TextPanel o={selected} onChange={(c) => updateText(selected.id, c)} onDelete={() => remove(selected.id)} />
+                )}
+                {selected?.type === "shape" && (
+                  <ShapePanel o={selected} onChange={(c) => patch(selected.id, (o) => ({ ...o, ...c }) as DesignObject)} />
                 )}
                 {selected?.type === "image" && (
                   <div className="mt-2 space-y-3 text-sm">
                     <p className="truncate font-medium">{selected.name}</p>
                     <p className="text-muted">Drag to move. Drag the corners to resize, the handle above to rotate.</p>
                     <button onClick={() => remove(selected.id)} className="text-red-700 underline">Delete image</button>
+                  </div>
+                )}
+                {selected?.type === "shape" && (
+                  <button onClick={() => remove(selected.id)} className="mt-3 text-sm text-red-700 underline">Delete shape</button>
+                )}
+                {selected && (
+                  <div className="mt-4 border-t border-line pt-3">
+                    <p className="mb-2 font-mono text-[10px] tracking-widest text-muted">ARRANGE</p>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      {!(selected.type === "text" && selected.placeholder) && <Chip onClick={() => duplicate(selected.id)}>Duplicate</Chip>}
+                      <Chip onClick={() => reorder(selected.id, "front")}>To front</Chip>
+                      <Chip onClick={() => reorder(selected.id, "back")}>To back</Chip>
+                      <Chip onClick={() => centre(selected.id, "x")}>Centre ↔</Chip>
+                      <Chip onClick={() => centre(selected.id, "y")}>Centre ↕</Chip>
+                      <Chip onClick={() => rotate90(selected.id)}>Rotate 90°</Chip>
+                    </div>
                   </div>
                 )}
               </div>
@@ -555,6 +692,48 @@ function Btn({ onClick, children, active }: { onClick: () => void; children: Rea
       className={`rounded-full border px-4 py-2 text-sm transition ${active ? "border-accent bg-accent text-white" : "border-line bg-card hover:border-accent hover:text-accent"}`}>
       {children}
     </button>
+  );
+}
+
+function Chip({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="rounded-full border border-line bg-paper px-3 py-1.5 transition hover:border-accent hover:text-accent">
+      {children}
+    </button>
+  );
+}
+
+function ShapePanel({ o, onChange }: { o: ShapeObj; onChange: (c: Partial<ShapeObj>) => void }) {
+  const hasFill = o.fill !== "none";
+  return (
+    <div className="mt-2 space-y-3 text-sm">
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">Fill</span>
+          <input type="color" value={hasFill ? o.fill : "#ffffff"} disabled={!hasFill}
+            onChange={(e) => onChange({ fill: e.target.value })}
+            className="h-10 w-full cursor-pointer rounded-lg border border-line bg-paper disabled:opacity-40" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">Outline colour</span>
+          <input type="color" value={o.stroke} onChange={(e) => onChange({ stroke: e.target.value })}
+            className="h-10 w-full cursor-pointer rounded-lg border border-line bg-paper" />
+        </label>
+      </div>
+      <label className="flex items-center gap-2 text-xs text-muted">
+        <input type="checkbox" checked={!hasFill}
+          onChange={(e) => onChange({ fill: e.target.checked ? "none" : "#2f7d4f", stroke_mm: e.target.checked && o.stroke_mm === 0 ? 0.6 : o.stroke_mm })}
+          className="accent-[#2f7d4f]" />
+        No fill (outline only)
+      </label>
+      <label className="block">
+        <span className="mb-1 flex justify-between text-xs text-muted"><span>Outline width</span><span className="font-mono">{o.stroke_mm.toFixed(1)} mm</span></span>
+        <input type="range" min={0} max={3} step={0.1} value={o.stroke_mm}
+          onChange={(e) => onChange({ stroke_mm: Number(e.target.value) })} className="w-full accent-[#2f7d4f]" />
+      </label>
+      <p className="text-xs text-muted">Drag the handles to resize. Shapes stay inside the printable area.</p>
+    </div>
   );
 }
 

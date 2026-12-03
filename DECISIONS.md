@@ -69,7 +69,7 @@ The PRD says: where it is silent, decide, document, defend. This is that log.
 
 ## Known limitations (honest list)
 
-- Designer is a focused editor, not a full Canva-class tool.
+- Designer is a focused editor, not a full Canva-class tool: text, images, rectangles and circles, undo/redo, duplicate, layer order, centre and rotate. Fonts are limited to the three that map 1:1 onto PDF standard fonts so print files match the screen exactly.
 - Only one template per product in the seed.
 - Email is best-effort and wired to Resend. With the shared test sender (`onboarding@resend.dev`) it only reaches the Resend account owner's address, and the demo accounts (`@example.com`) are skipped on purpose. Verifying a sending domain removes this limit.
 - Verified end-to-end against a live Supabase project and the live Vercel deployment: signup/login, design, Stripe hosted checkout (test mode) with the webhook creating the order and proof v1, proof change request and v2, CSV merge, approval, print files, admin pipeline, role isolation, security headers.

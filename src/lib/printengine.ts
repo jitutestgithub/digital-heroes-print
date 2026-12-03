@@ -106,6 +106,21 @@ async function drawPdfPage(doc: PDFDocument, fonts: Map<string, PDFFont>, s: Sce
         rotate: degrees(-o.rotation), // design rotation is clockwise; PDF's is counter-clockwise
       });
       if (o.tracking_mm) page.pushOperators(setCharacterSpacing(0));
+    } else if (o.type === "shape") {
+      const hasFill = o.fill !== "none", hasLine = o.stroke_mm > 0;
+      if (!hasFill && !hasLine) continue;
+      const common = {
+        ...(hasFill ? { color: hexToRgb(o.fill) } : {}),
+        ...(hasLine ? { borderColor: hexToRgb(o.stroke), borderWidth: o.stroke_mm * k } : {}),
+        rotate: degrees(-o.rotation),
+      };
+      if (o.shape === "rect") {
+        const bl = place(o, 0, o.h); // rectangles are anchored at their bottom-left corner
+        page.drawRectangle({ x: bl.x, y: bl.y, width: o.w * k, height: o.h * k, ...common });
+      } else {
+        const c = place(o, o.w / 2, o.h / 2);
+        page.drawEllipse({ x: c.x, y: c.y, xScale: (o.w / 2) * k, yScale: (o.h / 2) * k, ...common });
+      }
     } else {
       const img = s.images.get(o.id);
       if (!img) throw new Error(`Image ${o.name} is missing from the scene`);
@@ -218,6 +233,12 @@ export async function renderPng(s: Scene, measure: Measure): Promise<Uint8Array>
         ctx.letterSpacing = `${o.tracking_mm}px`;
         ctx.fillText(o.text, dx, baseline);
       }
+    } else if (o.type === "shape") {
+      ctx.beginPath();
+      if (o.shape === "rect") ctx.rect(0, 0, o.w, o.h);
+      else ctx.ellipse(o.w / 2, o.h / 2, o.w / 2, o.h / 2, 0, 0, Math.PI * 2);
+      if (o.fill !== "none") { ctx.fillStyle = o.fill; ctx.fill(); }
+      if (o.stroke_mm > 0) { ctx.strokeStyle = o.stroke; ctx.lineWidth = o.stroke_mm; ctx.stroke(); }
     } else {
       const img = s.images.get(o.id);
       if (!img) throw new Error(`Image ${o.name} is missing from the scene`);

@@ -124,6 +124,23 @@ plan = planMerge(objects, parseCsv(sampleCsv(["name", "number"])), measure);
 const merged = await renderPdf(plan.rows.map((r) => ({ ...scene, objects: r.objects })), measure);
 assert.equal((await PDFDocument.load(merged)).getPageCount(), 3);
 
+// ---- shapes: filled rectangle + outlined ellipse, rotated, in both PDF and PNG ------------------
+{
+  const shapes: DesignObject[] = [
+    { id: "r", type: "shape", shape: "rect", fill: "#ff0000", stroke: "#000000", stroke_mm: 0, rotation: 0, x: 10, y: 10, w: 40, h: 20 },
+    { id: "e", type: "shape", shape: "ellipse", fill: "none", stroke: "#0000ff", stroke_mm: 2, rotation: 30, x: 60, y: 20, w: 50, h: 30 },
+  ];
+  const sc: Scene = { widthMm: 120, heightMm: 80, bleedMm: 3, dpi: 150, background: "#ffffff", objects: shapes, images: new Map() };
+  const sp = await renderPdf([sc], measure);
+  assert.equal((await PDFDocument.load(sp)).getPageCount(), 1);
+  const img = await loadImage(Buffer.from(await renderPng(sc, measure)));
+  const cv = createCanvas(img.width, img.height); const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
+  const px = (mmX: number, mmY: number) => Array.from(cx.getImageData(Math.round((mmX + 3) * 150 / 25.4), Math.round((mmY + 3) * 150 / 25.4), 1, 1).data);
+  assert.deepEqual(px(30, 20).slice(0, 3), [255, 0, 0], "rectangle is filled red");
+  assert.deepEqual(px(100, 70).slice(0, 3), [255, 255, 255], "empty area stays background");
+  assert.deepEqual(px(74.15, 45.49).slice(0, 3), [255, 255, 255], "ellipse with no fill is hollow in the middle");
+}
+
 if (OUT) {
   writeFileSync(`${OUT}/bib.pdf`, pdf);
   writeFileSync(`${OUT}/bib.png`, png);
